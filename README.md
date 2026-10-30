@@ -77,13 +77,27 @@ pip install -r requirements.txt --no-cache-dir
 
 ## Model names
 
-| **Backbone**    | **CNN decoder** | **MLP decoder** |
-|:---------------:|:---------------:|:---------------:|
-| EfficientNet-B4 | `efb4`          | `efb4_mlp`      |
-| OFA595          | `ofa595`        | `ofa595_mlp`    |
-| EEEA-Net-C2     | `eeeac2`        | `eeeac2_mlp`    |
-| MobileNetV3     | `mbv3`          | `mbv3_mlp`      |
-| GhostNet        | `ghostnet`      | `ghostnet_mlp`  |
+| **Backbone**    | **CNN decoder** | **MLP decoder** | **Transformer decoder** |
+|:---------------:|:---------------:|:---------------:|:-----------------------:|
+| EfficientNet-B4 | `efb4`          | `efb4_mlp`      | `efb4_tran`             |
+| OFA595          | `ofa595`        | `ofa595_mlp`    | `ofa595_tran`           |
+| EEEA-Net-C2     | `eeeac2`        | `eeeac2_mlp`    | `eeeac2_tran`           |
+| MobileNetV3     | `mbv3`          | `mbv3_mlp`      | `mbv3_tran`             |
+| GhostNet        | `ghostnet`      | `ghostnet_mlp`  | `ghostnet_tran`         |
+
+## Scripts
+
+| **Script**        | **Purpose**                                                    | **Commands**                                                                 |
+|:------------------|:---------------------------------------------------------------|:-----------------------------------------------------------------------------|
+| `main.py`         | No distillation, Stage 1 (Self-PKD), and PKD                   | [NoKD_Table1.sh](script/NoKD_Table1.sh), [Self_PKD_Table2.sh](script/Self_PKD_Table2.sh), [PKD-stage2_Table3.sh](script/PKD-stage2_Table3.sh) |
+| `vKD.py`          | Stage 2 KD (ME-Sal)                                            | [KD-stage2_Table3.sh](script/KD-stage2_Table3.sh)                            |
+| `KD.py`           | KD baseline (teacher without Stage 1 pretraining)              | [KD-Table3-2model.sh](script/KD-Table3-2model.sh)                            |
+| `onestage.py`     | ME-Sal (single), all three models trained in one loop          | [1stage.sh](script/1stage.sh)                                                |
+| `vKD2.py`         | Stage 2 KD for architecture transfer                           | [Arch_transfer_Table5.sh](script/Arch_transfer_Table5.sh)                    |
+| `main-w.py`       | W<sub>ts</sub> ablation in Stage 1                             | [WeightTune_S1.sh](script/WeightTune_S1.sh)                                  |
+| `vKD-w.py`        | W<sub>ts</sub> ablation in Stage 2                             | [WeightTune.sh](script/WeightTune.sh)                                        |
+| `vKD-w-semi.py`   | Stage 2 with additional unlabeled data (MS-COCO, ImageNet, Food-101) | [Semi.sh](script/Semi.sh)                                              |
+| `test_1.py`       | Latency and power measurement                                  | -                                                                            |
 
 ## Usage
 
@@ -103,6 +117,18 @@ python main.py --teacher efb4 --student efb4_mlp --no_epochs 25 --batch_size 16 
 ### Stage 2: KD on SALICON (Teacher: EfficientNet-B4 MLP from Stage 1, Student: EEEA-Net-C2 MLP)
 ```
 python vKD.py --teacher efb4_mlp --student eeeac2_mlp --no_epochs 25 --model_salicon_path Self_efb4_efb4_mlp.pt --model_val_path vKD_efb4_mlp_eeeac2_mlp.pt
+```
+
+### Architecture transfer (e.g., MIT1003)
+```
+# 1) Fine-tune the SALICON ME-Sal student without distillation
+python main.py --mode NoKD --batch_size 16 --dataset mit1003 --student eeeac2_mlp --model_salicon_path vKD_efb4_mlp_eeeac2_mlp.pt --model_val_path Arch_mit1003_NoKD-model_eeeac2_mlp.pt
+
+# 2) Stage 1: Self-PKD on the target dataset
+python main.py --batch_size 16 --dataset mit1003 --teacher efb4 --student efb4_mlp --model_salicon_path Self_efb4_efb4_mlp.pt --model_val_path Arch_mit1003_model_self-PKD_efb4_mlp.pt
+
+# 3) Stage 2: KD on the target dataset
+python vKD2.py --dataset mit1003 --batch_size 16 --teacher efb4_mlp --student eeeac2_mlp --model_salicon_path Arch_mit1003_model_self-PKD_efb4_mlp.pt --model_salicon_path_student Arch_mit1003_NoKD-model_eeeac2_mlp.pt --model_val_path Arch_mit1003_eeeac2_KDrd2.pt
 ```
 
 ## Results
@@ -139,7 +165,7 @@ python vKD.py --teacher efb4_mlp --student eeeac2_mlp --no_epochs 25 --model_sal
 | PASCAL-S    | 0.8352    | 0.4476    | 2.8158    | 0.6790    | 0.9015    |
 | DUT-OMRON   | 0.7907    | 0.4863    | 3.2820    | 0.6486    | 0.9252    |
 
-Commands for each dataset are in [script/Arch_transfer_Table5.txt](script/Arch_transfer_Table5.txt).
+Commands for each dataset are in [script/Arch_transfer_Table5.sh](script/Arch_transfer_Table5.sh).
 
 ## Citation
 

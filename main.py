@@ -16,7 +16,7 @@ parser = ArgumentParser()
 parser.add_argument("--learning_rate", type=float, default=0.0001)
 parser.add_argument("--batch_size_mul", type=int, default=1)
 parser.add_argument("--batch_size", type=int, default=64)
-parser.add_argument("--dataset_dir", type=str, default="/home/ayazumer/dataset/data/")
+parser.add_argument("--dataset_dir", type=str, default="data/")
 parser.add_argument('--input_size_h',default=384, type=int)
 parser.add_argument('--input_size_w',default=384, type=int)
 parser.add_argument('--no_workers',default=8, type=int)
@@ -102,12 +102,16 @@ if args.student == "eeeac2":
     student = EEEAC2_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac2_mlp":
     student = EEEAC2_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "eeeac2_tran":
+    student = EEEAC2_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac1":
     student = EEEAC1(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "ofa595":
     student = OFA595_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "ofa595_mlp":
     student = OFA595_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "ofa595_tran":
+    student = OFA595_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "mbv2":
     student = MobileNetV2(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "mbv3":
@@ -126,14 +130,22 @@ elif args.student == "efb4":
     student = EfficientNetB4_cnn(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "efb4_mlp":
     student = EfficientNetB4_mlp(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "efb4_tran":
+    student = EfficientNetB4_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "efb7":
     student = EfficientNetB7(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "ghostnet":
     student = GhostNet_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "ghostnet_mlp":
     student = GhostNet_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "ghostnet_tran":
+    student = GhostNet_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "rest":
     student = ResT(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "mbv3_tran":
+    student = MobileNetV3_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "blip":
+    student = BLIP2SaliencyNet(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 
 if args.teacher == "ofa595":
     teacher = OFA595_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
@@ -149,6 +161,8 @@ elif args.teacher == "mbv3":
     teacher = MobileNetV3_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.teacher == "mbv3_mlp":
     teacher = MobileNetV3_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.teacher == "mbv3_tran":
+    teacher = MobileNetV3_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.teacher == "mbv3_1k":
     teacher = MobileNetV3_1k_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.teacher == "mbv3_1k_mlp":
@@ -321,6 +335,7 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
 
         with torch.cuda.amp.autocast():
             pred_map_student = student(img)
+
             if args.mode == "kd":
                 loss_s = loss_func(pred_map_student, pred_map.detach(), fixations, args)
             else :

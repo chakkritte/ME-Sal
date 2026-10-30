@@ -89,7 +89,7 @@ warnings.filterwarnings("ignore")
 
 
 ######## for student only
-img = Image.open("/home/ayazumer/dataset/data/salicon/stimuli/val/COCO_val2014_000000350389.jpg")
+img = Image.open("COCO_val2014_000000034500.jpg")
 
 gt_size = [640,480]
 output_size = (480, 640)
@@ -112,14 +112,14 @@ def model_load_state_dict(student, path_state_dict):
     #teacher.load_state_dict(torch.load(path_state_dict)["teacher"], strict=True)
     print("loaded pre-trained student and teacher")
 
-#teacher = EfficientNetB4_mlp(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout="simple")
-student = EEEAC2_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout="simple")
+#student = EfficientNetB4_mlp(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout="simple")
+student = EEEAC2_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout="simple")
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 #teacher.to(device)
 student.to(device)
 
-model_load_state_dict(student, "NOKD_EEEAC2_CNN.pt")
+model_load_state_dict(student, "vKD_efb4_mlp_eeeac2_mlp.pt")
 
 #teacher.eval()
 student.eval()
@@ -138,7 +138,7 @@ save_image(prediction_s, 'student.png')
 
 import cv2
 #input
-background = cv2.imread('/home/ayazumer/dataset/data/salicon/stimuli/val/COCO_val2014_000000350389.jpg')
+background = cv2.imread('COCO_val2014_000000034500.jpg')
 #saliency prediction
 saliency = cv2.imread('student.png', 0)
 heatmap = cv2.applyColorMap(saliency, cv2.COLORMAP_JET)

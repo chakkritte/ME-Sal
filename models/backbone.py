@@ -6,7 +6,7 @@ import torch.nn.functional as F
 import kornia
 import darmo
 from models.readout import ReadOut
-from models.head import Decoder_cnn, Decoder_mlp
+from models.head import Decoder_cnn, Decoder_mlp, Decoder_tran
 import timm
 
 def _remove_module(state_dict, index=9):
@@ -873,6 +873,41 @@ class EEEAC2_MLP(nn.Module):
         return x
 
 
+class EEEAC2_Tran(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EEEAC2_Tran, self).__init__()
+
+        self.num_channels = num_channels
+        self.eeeac2 =  darmo.create_model("eeea_c2", num_classes=1000, pretrained=True, auxiliary=True)
+
+        for param in self.eeeac2.parameters():
+            param.requires_grad = train_enc
+
+        del self.eeeac2.feature_mix_layer 
+        del self.eeeac2.classifier 
+
+        self.head = Decoder_tran(channels=[960, 112, 40, 24, 16, 16], act="Swish", output_size=output_size, readout=readout) 
+
+    def forward(self, x):
+        x = self.eeeac2.first_conv(x)
+        out1 = x
+        for i in range(len(self.eeeac2.blocks)):
+            x = self.eeeac2.blocks[i](x)
+            if i == 3:
+                out2 = x
+            elif i == 6:
+                out3 = x
+            elif i == 14:
+                out4 = x
+
+        x = self.eeeac2.final_expand_layer(x)
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x
+
+
+
 
 class EEEAC1(nn.Module):
 
@@ -963,6 +998,61 @@ class GhostNet_MLP(nn.Module):
             elif i == 4:
                 out3 = x
             elif i == 6:
+                out4 = x
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x
+
+class GhostNet_Tran(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(GhostNet_Tran, self).__init__()
+
+        self.model = torch.hub.load('huawei-noah/ghostnet', 'ghostnet_1x', pretrained=True)
+        
+        del self.model.global_pool
+        del self.model.conv_head
+        del self.model.act2
+        del self.model.classifier
+        
+        self.head = Decoder_tran(channels=[960, 112, 40, 24, 16, 16], act="ReLU", output_size=output_size, readout=readout) 
+
+    def forward(self, x):
+        x = self.model.conv_stem(x)
+        x = self.model.bn1(x)
+        x = self.model.act1(x)
+        out1 = x
+        for i in range(len(self.model.blocks)):
+            x = self.model.blocks[i](x)
+            if i == 2:
+                out2 = x
+            elif i == 4:
+                out3 = x
+            elif i == 6:
+                out4 = x
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x
+
+class MobileNetV3_Tran(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(MobileNetV3_Tran, self).__init__()
+
+        self.model = models.mobilenet_v3_large(pretrained=True).features
+
+        self.head = Decoder_tran(channels=[960, 112, 40, 24, 16, 16], act="ReLU", output_size=output_size, readout=readout) 
+
+    def forward(self, x):
+        for i in range(len(self.model)):
+            x = self.model[i](x)      
+            if i == 0:
+                out1 = x
+            elif i == 3:
+                out2 = x
+            elif i == 6:
+                out3 = x
+            elif i == 12:
                 out4 = x
         out5 = x
         x = self.head(out1, out2, out3, out4, out5)
@@ -1150,6 +1240,40 @@ class EfficientNetB4_mlp(nn.Module):
         out5 = x
         x = self.head(out1, out2, out3, out4, out5)
         return x        
+
+
+class EfficientNetB4_Tran(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EfficientNetB4_Tran, self).__init__()
+
+        #self.model = timm.create_model('tf_efficientnet_b4', pretrained=True)
+        self.model = timm.create_model('tf_efficientnet_b4.aa_in1k', pretrained=True) 
+
+        del self.model.global_pool
+        del self.model.classifier
+
+        self.head = Decoder_tran(channels=[1792, 160, 56, 32, 48, 48], act="ReLU", output_size=output_size, readout=readout) 
+
+    def forward(self, x):
+        x = self.model.conv_stem(x)  
+        x = self.model.bn1(x)  
+        #x = self.model.act1(x)  
+        out1 = x
+        for i in range(len(self.model.blocks)):
+            x = self.model.blocks[i](x)            
+            if i == 1:
+                out2 = x
+            elif i == 2:
+                out3 = x
+            elif i == 4:
+                out4 = x
+        x = self.model.conv_head(x)  
+        x = self.model.bn2(x)  
+        #x = self.model.act2(x)  
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x      
 
 class EfficientNetB7(nn.Module):
 
@@ -1466,7 +1590,39 @@ class OFA595_MLP(nn.Module):
         out5 = x
         x = self.head(out1, out2, out3, out4, out5)
         return x
+    
+class OFA595_Tran(nn.Module):
 
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(OFA595_Tran, self).__init__()
+
+        self.num_channels = num_channels
+        self.model =  darmo.create_model("ofa595_1k", num_classes=1000, pretrained=True, auxiliary=True)
+
+        for param in self.model.parameters():
+            param.requires_grad = train_enc
+
+        del self.model.feature_mix_layer 
+        del self.model.classifier 
+
+        self.head = Decoder_tran(channels=[1152, 136, 48, 32, 24, 24], act="Swish", output_size=output_size, readout=readout) 
+
+    def forward(self, x):
+        x = self.model.first_conv(x)
+        out1 = x
+        for i in range(len(self.model.blocks)):
+            x = self.model.blocks[i](x)
+            if i == 3:
+                out2 = x
+            elif i == 7:
+                out3 = x
+            elif i == 15:
+                out4 = x
+
+        x = self.model.final_expand_layer(x)
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x
 
 
 
@@ -1622,3 +1778,75 @@ class ResT(nn.Module):
 
         x = self.head(out1, out2, out3, out4, out5)
         return x
+    
+
+import torch
+import torch.nn as nn
+
+class BLIP2SaliencyNet(nn.Module):
+    def __init__(self,  num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(BLIP2SaliencyNet, self).__init__()
+        from transformers import Blip2Processor, Blip2Model
+
+        self.model_name="Salesforce/blip2-opt-2.7b"
+        # โหลด BLIP-2 processor และ model
+        self.processor = Blip2Processor.from_pretrained(self.model_name)
+        self.blip2 = Blip2Model.from_pretrained(self.model_name).vision_model
+
+        # จำนวน channel ของ vision encoder
+        self.in_channels = self.blip2.config.hidden_size
+
+        # Decoder network สำหรับ saliency map
+        self.decoder = nn.Sequential(
+            nn.ConvTranspose2d(self.in_channels, 512, 3, stride=2, padding=1, output_padding=1),  # 16 → 32
+            nn.ReLU(),
+            nn.ConvTranspose2d(512, 256, 3, stride=2, padding=1, output_padding=1),               # 32 → 64
+            nn.ReLU(),
+            nn.ConvTranspose2d(256, 128, 3, stride=2, padding=1, output_padding=1),               # 64 → 128
+            nn.ReLU(),
+            nn.ConvTranspose2d(128, 64, 3, stride=2, padding=1, output_padding=1),                # 128 → 256
+            nn.ReLU(),
+            nn.Conv2d(64, 1, kernel_size=1),                                                      # [B, 1, H, W]
+            nn.Sigmoid()
+        )
+
+        self.output_size = output_size
+
+        self.blur = kornia.filters.GaussianBlur2d((11, 11), (10.5, 10.5))
+    
+
+    def forward(self, images):
+        """
+        images: torch.Tensor ขนาด [B, 3, H, W]
+        """
+        device = next(self.parameters()).device
+
+        if isinstance(images, torch.Tensor):
+            # แปลงกลับเป็น list ของ PIL (BLIP-2 รองรับ PIL หรือ raw images)
+            from torchvision.transforms.functional import to_pil_image
+            images_pil = [to_pil_image(img.cpu()) for img in images]
+        else:
+            raise TypeError("Input must be torch.Tensor of shape [B, 3, H, W]")
+
+        # ใช้ processor เตรียม input ให้ BLIP-2
+        inputs = self.processor(images=images_pil, return_tensors="pt", padding=True).to(device)
+
+        with torch.no_grad():
+            vision_feats = self.blip2(**inputs).last_hidden_state  # [B, N+1, C]
+
+        # เอา CLS token ออก → reshape เป็น spatial
+        vision_feats = vision_feats[:, 1:, :]  # [B, N, C]
+        B, N, C = vision_feats.shape
+        H = W = int(N ** 0.5)
+        assert H * W == N, f"Cannot reshape N={N} into square (H=W)"
+        vision_feats = vision_feats.transpose(1, 2).reshape(B, C, H, W)
+
+        # ส่งเข้า decoder → saliency map
+        saliency = self.decoder(vision_feats)
+
+        # resize เป็นขนาด output ที่กำหนด
+        saliency = nn.functional.interpolate(saliency, size=self.output_size, mode='bilinear', align_corners=False)
+        if not self.training:
+            saliency = self.blur(saliency)
+        saliency = saliency.squeeze(1)
+        return saliency  # [B, 1, H, W]

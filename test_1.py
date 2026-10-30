@@ -10,8 +10,8 @@ tracker = OfflineEmissionsTracker(country_iso_code="AUS", save_to_file=False)
 
 tracker.start()
 
-def computeTime(model, device='cpu', size=384):
-    inputs = torch.randn(1, 3, size, size)
+def computeTime(model, device='cuda', size=384):
+    inputs = torch.randn(64, 3, size, size)
     if device == 'cuda':
         model = model.cuda()
         inputs = inputs.cuda()
@@ -44,11 +44,33 @@ readout = "simple"
 #student = MobileNetV3_1k(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
 #student = MobileNetV3_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
 #student = EfficientNet(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
-student = EfficientNetB4_mlp(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+
+# student = EfficientNetB4_mlp(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = EfficientNetB4_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = EfficientNetB4_cnn(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+
+
 # student = EfficientNetB7(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
 #student = GhostNet_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
 # student = ResT(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
-#student = OFA595_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = OFA595_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = OFA595_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = OFA595_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+
+
+# student = EEEAC2_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = EEEAC2_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = EEEAC2_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+
+
+# student = MobileNetV3_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = MobileNetV3_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+# student = MobileNetV3_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+
+student = GhostNet_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+student = GhostNet_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+student = GhostNet_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=output_size, readout=readout)
+
 #student = VGGModel(num_channels=3, train_enc=True, load_weight=1, output_size=output_size)
 
 # x_image = Variable(torch.randn(1, 3, 384, 384))
@@ -60,7 +82,8 @@ computeTime(student)
 # Emissions as CO2-equivalents [kg CO2eq]
 emissions = round(float(tracker.stop()*1000),4)
 # Sum of cpu_energy, gpu_energy and ram_energy [W]
-power = round(float(tracker.final_emissions_data.energy_consumed)*1000, 4)
+# power = round(float(tracker.final_emissions_data.energy_consumed)*1000, 4)
+power = round(float(tracker.final_emissions_data.energy_consumed)*1000, 2)
 
 print("Emission = gCO2",emissions)
 print("Power = W",power)

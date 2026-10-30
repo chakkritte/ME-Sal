@@ -12,17 +12,17 @@ def _make_output(input, output, act="ReLU", upsampling=True):
         return nn.Sequential(
             nn.Conv2d(input, out_channels = output, kernel_size = 3, padding = 1, bias = False),
             #nn.BatchNorm2d(output),
-            nn.ReLU(inplace=True) if act is "ReLU" else MemoryEfficientSwish(),
+            nn.ReLU(inplace=True) if act == "ReLU" else MemoryEfficientSwish(),
             linear_upsampling,
         )
     else:
-        if act is not 'Sigmoid':
+        if act != 'Sigmoid':
             return nn.Sequential(
                 nn.Conv2d(input, out_channels = output, kernel_size = 3, padding = 1, bias = False),
                 #nn.BatchNorm2d(output),
-                nn.ReLU(inplace=True) if act is "ReLU" else MemoryEfficientSwish(),
+                nn.ReLU(inplace=True) if act == "ReLU" else MemoryEfficientSwish(),
             )
-        elif act is 'Sigmoid': 
+        elif act == 'Sigmoid': 
             return nn.Sequential(
                 nn.Conv2d(input, out_channels = output, kernel_size = 3, padding = 1, bias = False),
                 #nn.BatchNorm2d(output),
@@ -158,7 +158,7 @@ class Decoder_mlp(nn.Module):
         
         self.linear_fuse=nn.Sequential(
             nn.Conv2d(in_channels=out_dim*3, out_channels=out_dim, kernel_size = 1, bias = False),
-            nn.ReLU(inplace=True) if act is "ReLU" else MemoryEfficientSwish()
+            nn.ReLU(inplace=True) if act == "ReLU" else MemoryEfficientSwish()
         )
         
     def forward(self, out1, out2, out3, out4, out5):
@@ -202,5 +202,122 @@ class Decoder_mlp(nn.Module):
         return x
 
 
+from models.TransformerEncoder import Encoder
 
-   
+
+hidden_size_1 = 512
+hidden_size_2 = 512
+hidden_size_3 = 256
+
+cfg1 = {
+"hidden_size" : hidden_size_1,
+"mlp_dim" : hidden_size_1*4,
+"num_heads" : 8,
+"num_layers" : 2,
+"attention_dropout_rate" : 0,
+"dropout_rate" : 0.0,
+}
+
+cfg2 = {
+"hidden_size" : hidden_size_2,
+"mlp_dim" : hidden_size_2*4,
+"num_heads" : 8,
+"num_layers" : 2,
+"attention_dropout_rate" : 0,
+"dropout_rate" : 0.0,
+}
+
+cfg3 = {
+"hidden_size" : hidden_size_3,
+"mlp_dim" : hidden_size_3*4,
+"num_heads" : 4,
+"num_layers" : 2,
+"attention_dropout_rate" : 0,
+"dropout_rate" : 0.0,
+}
+
+class TransEncoder(nn.Module):
+
+    def __init__(self, in_channels, spatial_size, cfg):
+        super(TransEncoder, self).__init__()
+
+        self.patch_embeddings = nn.Conv2d(in_channels=in_channels,
+                                          out_channels=cfg['hidden_size'],
+                                          kernel_size=1,
+                                          stride=1)
+        self.position_embeddings = nn.Parameter(torch.zeros(1, spatial_size, cfg['hidden_size']))
+
+        self.transformer_encoder = Encoder(cfg)
+
+    def forward(self, x):
+        a, b = x.shape[2], x.shape[3]
+        x = self.patch_embeddings(x)
+        x = x.flatten(2)
+        x = x.transpose(-1, -2)
+
+        embeddings = x + self.position_embeddings
+        x = self.transformer_encoder(embeddings)
+        B, n_patch, hidden = x.shape
+        x = x.permute(0, 2, 1)
+        x = x.contiguous().view(B, hidden, a, b)
+
+        return x
+    
+class Decoder_tran(nn.Module):
+    def __init__(self, channels=[960, 112, 40, 24, 16, 16], act="Swish", 
+                output_size=(480,640), readout="simple", 
+                upsampling=[True, True, True, True, True, True]):
+        super(Decoder_tran, self).__init__()
+        self.output_size = output_size
+        self.deconv_layer0 = _make_output(input=hidden_size_1, output=channels[1], act=act, upsampling=upsampling[0])
+        self.deconv_layer1 = _make_output(input=channels[1] + hidden_size_2, output=channels[2], act=act, upsampling=upsampling[1])
+        self.deconv_layer2 = _make_output(input=channels[2] + hidden_size_3, output=channels[3], act=act, upsampling=upsampling[2])
+        self.deconv_layer3 = _make_output(input=channels[3]+channels[3], output=channels[4], act=act, upsampling=upsampling[3])
+        self.deconv_layer4 = _make_output(input=channels[4]+channels[4], output=channels[5], act=act, upsampling=upsampling[4])
+
+        self.TransEncoder1 = TransEncoder(in_channels=channels[0], spatial_size=12*12, cfg=cfg1)
+        self.TransEncoder2 = TransEncoder(in_channels=channels[1], spatial_size=24*24, cfg=cfg2)
+        self.TransEncoder3 = TransEncoder(in_channels=channels[2], spatial_size=48*48, cfg=cfg3)
+
+        if readout == "simple":
+            self.deconv_layer5 = _make_output(input=channels[5], output=channels[5], act=act, upsampling=upsampling[5])
+            output_number = channels[5]
+        else: 
+            self.deconv_layer5 = ReadOut(input=channels[5], output=1, act=act)
+            output_number = 5
+        
+        self.deconv_layer6 = _make_output(input=output_number, output=1, act="Sigmoid", upsampling=False)
+        self.blur = kornia.filters.GaussianBlur2d((11, 11), (10.5, 10.5))
+        
+
+    def forward(self, out1, out2, out3, out4, out5):
+
+        out5 = self.TransEncoder1(out5)
+
+        x0 = self.deconv_layer0(out5)
+        
+        out4 = self.TransEncoder2(out4)
+
+        x1 = torch.cat((x0,out4), 1)
+        x1 = self.deconv_layer1(x1)
+
+        out3 = self.TransEncoder3(out3)
+
+        x2 = torch.cat((x1, out3), 1)
+        x2 = self.deconv_layer2(x2)
+
+        x3 = torch.cat((x2, out2), 1)
+        x3 = self.deconv_layer3(x3)
+
+        x4 = torch.cat((x3, out1), 1)
+        x4 = self.deconv_layer4(x4)
+
+        x = self.deconv_layer5(x4)
+        
+        x = self.deconv_layer6(x)
+
+        x = F.interpolate(x, size=self.output_size, mode='bilinear', align_corners=False)
+        if not self.training:
+            x = self.blur(x)
+        x = x.squeeze(1)
+        return x
