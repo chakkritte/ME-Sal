@@ -1850,3 +1850,55 @@ class BLIP2SaliencyNet(nn.Module):
             saliency = self.blur(saliency)
         saliency = saliency.squeeze(1)
         return saliency  # [B, 1, H, W]
+
+
+class EfficientViT_B1_CNN(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EfficientViT_B1_CNN, self).__init__()
+
+        # MIT EfficientViT-B1 (Cai et al., ICCV 2023); stem + 4 stages, classification head removed
+        self.model = timm.create_model('efficientvit_b1.r288_in1k', pretrained=bool(load_weight))
+        del self.model.head
+
+        self.head = Decoder_cnn(channels=[256, 128, 64, 32, 16, 16], act="Swish", output_size=output_size, readout=readout)
+
+    def forward(self, x):
+        x = self.model.stem(x)
+        out1 = x
+        x = self.model.stages[0](x)
+        out2 = x
+        x = self.model.stages[1](x)
+        out3 = x
+        x = self.model.stages[2](x)
+        out4 = x
+        x = self.model.stages[3](x)
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x
+
+
+class EfficientViT_B1_MLP(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EfficientViT_B1_MLP, self).__init__()
+
+        # MIT EfficientViT-B1 (Cai et al., ICCV 2023); stem + 4 stages, classification head removed
+        self.model = timm.create_model('efficientvit_b1.r288_in1k', pretrained=bool(load_weight))
+        del self.model.head
+
+        self.head = Decoder_mlp(channels=[256, 128, 64, 32, 16, 16], act="Swish", output_size=output_size, readout=readout)
+
+    def forward(self, x):
+        x = self.model.stem(x)
+        out1 = x
+        x = self.model.stages[0](x)
+        out2 = x
+        x = self.model.stages[1](x)
+        out3 = x
+        x = self.model.stages[2](x)
+        out4 = x
+        x = self.model.stages[3](x)
+        out5 = x
+        x = self.head(out1, out2, out3, out4, out5)
+        return x

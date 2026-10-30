@@ -144,6 +144,10 @@ elif args.student == "rest":
     student = ResT(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "mbv3_tran":
     student = MobileNetV3_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "evitb1":
+    student = EfficientViT_B1_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "evitb1_mlp":
+    student = EfficientViT_B1_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "blip":
     student = BLIP2SaliencyNet(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 
