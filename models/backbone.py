@@ -1902,3 +1902,35 @@ class EfficientViT_B1_MLP(nn.Module):
         out5 = x
         x = self.head(out1, out2, out3, out4, out5)
         return x
+
+
+class DINOv2_B_MLP(nn.Module):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple",
+                 blocks=(5, 8, 11), patch_grid=28):
+        super(DINOv2_B_MLP, self).__init__()
+
+        # DINOv2 ViT-B/14 with 4 registers (Oquab et al., TMLR 2024; Darcet et al., ICLR 2024), frozen.
+        # The input (ImageNet-normalized, any size) is resized to patch_grid * 14 pixels (392 -> 28 x 28 tokens).
+        # out3, out4, out5 are the normed patch tokens of blocks 6, 9 and 12 (0-based 5, 8, 11), each 768 x 28 x 28,
+        # read by the unchanged MLP decoder; only the decoder is trained.
+        self.model = timm.create_model('vit_base_patch14_reg4_dinov2.lvd142m', pretrained=bool(load_weight),
+                                       img_size=patch_grid * 14, num_classes=0)
+        for p in self.model.parameters():
+            p.requires_grad = False
+        self.blocks = tuple(blocks)
+        self.input_px = patch_grid * 14
+
+        self.head = Decoder_mlp(channels=[768, 768, 768, 32, 16, 16], act="Swish", output_size=output_size, readout=readout)
+
+    def train(self, mode=True):
+        super(DINOv2_B_MLP, self).train(mode)
+        self.model.eval()
+        return self
+
+    def forward(self, x):
+        x = F.interpolate(x, size=(self.input_px, self.input_px), mode='bilinear', align_corners=False)
+        with torch.no_grad():
+            out3, out4, out5 = self.model.get_intermediate_layers(x, n=self.blocks, reshape=True, norm=True)
+        x = self.head(None, None, out3, out4, out5)
+        return x

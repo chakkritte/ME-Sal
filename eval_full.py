@@ -23,16 +23,8 @@ import torch
 import data
 from loss import auc_judd, cc, kldiv, nss, similarity
 import models.backbone as backbone
+from models.registry import MODELS
 
-MODELS = {
-    'eeeac2': 'EEEAC2_CNN', 'eeeac2_mlp': 'EEEAC2_MLP', 'eeeac2_tran': 'EEEAC2_Tran',
-    'efb0': 'EfficientNet_cnn', 'efb0_mlp': 'EfficientNet_mlp',
-    'efb4': 'EfficientNetB4_cnn', 'efb4_mlp': 'EfficientNetB4_mlp', 'efb4_tran': 'EfficientNetB4_Tran',
-    'evitb1': 'EfficientViT_B1_CNN', 'evitb1_mlp': 'EfficientViT_B1_MLP',
-    'ghostnet': 'GhostNet_CNN', 'ghostnet_mlp': 'GhostNet_MLP', 'ghostnet_tran': 'GhostNet_Tran',
-    'mbv3': 'MobileNetV3_CNN', 'mbv3_mlp': 'MobileNetV3_MLP', 'mbv3_tran': 'MobileNetV3_Tran',
-    'ofa595': 'OFA595_CNN', 'ofa595_mlp': 'OFA595_MLP', 'ofa595_tran': 'OFA595_Tran',
-}
 DATASETS = {
     'salicon': ('SaliconDataset', (480, 640)), 'mit1003': ('Mit1003Dataset', (384, 384)),
     'cat2000': ('CAT2000Dataset', (384, 384)), 'pascals': ('PASCALSDataset', (384, 384)),

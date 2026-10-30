@@ -148,6 +148,8 @@ elif args.student == "evitb1":
     student = EfficientViT_B1_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "evitb1_mlp":
     student = EfficientViT_B1_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "dinov2b_mlp":
+    student = DINOv2_B_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "blip":
     student = BLIP2SaliencyNet(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 
