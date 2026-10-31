@@ -1907,21 +1907,20 @@ class EfficientViT_B1_MLP(nn.Module):
 class DINOv2_B_MLP(nn.Module):
 
     def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple",
-                 blocks=(5, 8, 11), patch_grid=28):
+                 blocks=(5, 8, 11), patch_grid=28, arch='vit_base_patch14_reg4_dinov2.lvd142m', dim=768):
         super(DINOv2_B_MLP, self).__init__()
 
         # DINOv2 ViT-B/14 with 4 registers (Oquab et al., TMLR 2024; Darcet et al., ICLR 2024), frozen.
         # The input (ImageNet-normalized, any size) is resized to patch_grid * 14 pixels (392 -> 28 x 28 tokens).
         # out3, out4, out5 are the normed patch tokens of blocks 6, 9 and 12 (0-based 5, 8, 11), each 768 x 28 x 28,
         # read by the unchanged MLP decoder; only the decoder is trained.
-        self.model = timm.create_model('vit_base_patch14_reg4_dinov2.lvd142m', pretrained=bool(load_weight),
-                                       img_size=patch_grid * 14, num_classes=0)
+        self.model = timm.create_model(arch, pretrained=bool(load_weight), img_size=patch_grid * 14, num_classes=0)
         for p in self.model.parameters():
             p.requires_grad = False
         self.blocks = tuple(blocks)
         self.input_px = patch_grid * 14
 
-        self.head = Decoder_mlp(channels=[768, 768, 768, 32, 16, 16], act="Swish", output_size=output_size, readout=readout)
+        self.head = Decoder_mlp(channels=[dim, dim, dim, 32, 16, 16], act="Swish", output_size=output_size, readout=readout)
 
     def train(self, mode=True):
         super(DINOv2_B_MLP, self).train(mode)
@@ -1934,3 +1933,13 @@ class DINOv2_B_MLP(nn.Module):
             out3, out4, out5 = self.model.get_intermediate_layers(x, n=self.blocks, reshape=True, norm=True)
         x = self.head(None, None, out3, out4, out5)
         return x
+
+
+class DINOv2_L_MLP(DINOv2_B_MLP):
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        # DINOv2 ViT-L/14 with 4 registers, frozen, with the token grid (28 x 28) and the relative depths of
+        # DINOv2_B_MLP: blocks 12, 18 and 24 of 24 (0-based 11, 17, 23), each 1024 x 28 x 28.
+        super(DINOv2_L_MLP, self).__init__(num_channels, train_enc, load_weight, output_size, readout,
+                                           blocks=(11, 17, 23), patch_grid=28,
+                                           arch='vit_large_patch14_reg4_dinov2.lvd142m', dim=1024)
