@@ -50,6 +50,9 @@ parser.add_argument('--output_size', default=(480, 640))
 
 parser.add_argument('--mode',default="kd", type=str)
 parser.add_argument('--seed',default=3407, type=int)
+parser.add_argument('--accum_fix',default=0, type=int,
+                    help='1: accumulate gradients over batch_size_mul mini-batches. The default (0) keeps the original loop, which '
+                         'zeroes the gradients every mini-batch, so only every batch_size_mul-th mini-batch updates the model')
 
 args = parser.parse_args()
 
@@ -100,6 +103,8 @@ if args.dataset != "salicon":
 
 if args.student == "eeeac2":
     student = EEEAC2_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "eeeac2_cnn3":
+    student = EEEAC2_CNN3(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac2_mlp":
     student = EEEAC2_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac2_tran":
@@ -328,13 +333,15 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
     
     total_loss = 0.0
     cur_loss = 0.0
+    optimizer.zero_grad()
 
     for idx, (img, gt, fixations) in enumerate(loader):
         img = img.to(device)
         gt = gt.to(device)
         fixations = fixations.to(device)
 
-        optimizer.zero_grad()
+        if not args.accum_fix:
+            optimizer.zero_grad()
 
         if args.mode == "kd":
             with torch.cuda.amp.autocast():
@@ -363,9 +370,11 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             total_loss += loss_s.item()
             cur_loss += loss_s.item()
         
-        if idx % args.batch_size_mul == 0:
+        if (idx + 1 if args.accum_fix else idx) % args.batch_size_mul == 0:
             scaler.step(optimizer)
             scaler.update()
+            if args.accum_fix:
+                optimizer.zero_grad()
 
         if idx%args.log_interval==(args.log_interval-1):
             print('[{:2d}, {:5d}] avg_loss : {:.5f}, time:{:3f} minutes'.format(epoch, idx, cur_loss/args.log_interval, (time.time()-tic)/60))

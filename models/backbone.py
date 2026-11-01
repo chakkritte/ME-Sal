@@ -839,6 +839,13 @@ class EEEAC2_CNN(nn.Module):
         x = self.head(out1, out2, out3, out4, out5)
         return x
 
+class EEEAC2_CNN3(EEEAC2_CNN):
+    # CNN decoder fed with the same three encoder scales as the MLP decoder (out3, out4, out5)
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EEEAC2_CNN3, self).__init__(num_channels, train_enc, load_weight, output_size, readout)
+        self.head = Decoder_cnn(channels=[960, 112, 40, 24, 16, 16], act="Swish", output_size=output_size, readout=readout, n_scales=3)
+
 class EEEAC2_MLP(nn.Module):
 
     def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):

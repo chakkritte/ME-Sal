@@ -51,6 +51,9 @@ parser.add_argument('--output_size', default=(480, 640))
 
 parser.add_argument('--mode',default="kd", type=str)
 parser.add_argument('--seed',default=3407, type=int)
+parser.add_argument('--accum_fix',default=0, type=int,
+                    help='1: accumulate gradients over batch_size_mul mini-batches. The default (0) keeps the original loop, which '
+                         'zeroes the gradients every mini-batch, so only every batch_size_mul-th mini-batch updates the model')
 
 args = parser.parse_args()
 
@@ -377,13 +380,16 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
 
     hard_loss=0
     soft_loss=0
+    optimizer.zero_grad()
+    optimizer1.zero_grad()
 
     for idx, (img, gt, fixations) in enumerate(loader):
         img = img.to(device)
         gt = gt.to(device)
         fixations = fixations.to(device)
 
-        optimizer.zero_grad()
+        if not args.accum_fix:
+            optimizer.zero_grad()
 
         if args.mode == "kd":
             with torch.cuda.amp.autocast():
@@ -414,11 +420,14 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
             total_loss += loss_s.item()
             cur_loss += loss_s.item()
         
-        if idx % args.batch_size_mul == 0:
+        if (idx + 1 if args.accum_fix else idx) % args.batch_size_mul == 0:
             scaler.step(optimizer)
             scaler.update()
+            if args.accum_fix:
+                optimizer.zero_grad()
         
-        optimizer1.zero_grad()
+        if not args.accum_fix:
+            optimizer1.zero_grad()
         
         if args.mode == "kd":
             with torch.cuda.amp.autocast():
@@ -438,11 +447,11 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
 
         if args.mode == "kd":
             #scaler.scale(loss + loss_s).backward()
-            scaler.scale((final_loss)/args.batch_size_mul).backward()
+            scaler1.scale((final_loss)/args.batch_size_mul).backward()
         
         else:
             #scaler.scale(loss_s).backward()
-            scaler.scale(loss_s/args.batch_size_mul).backward()
+            scaler1.scale(loss_s/args.batch_size_mul).backward()
 
         if args.mode == "kd":
             total_loss += final_loss.item()
@@ -453,9 +462,11 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
             total_loss += loss_s.item()
             cur_loss += loss_s.item()
         
-        if idx % args.batch_size_mul == 0:
-            scaler.step(optimizer1)
-            scaler.update()
+        if (idx + 1 if args.accum_fix else idx) % args.batch_size_mul == 0:
+            scaler1.step(optimizer1)
+            scaler1.update()
+            if args.accum_fix:
+                optimizer1.zero_grad()
 
 
         if idx%args.log_interval==(args.log_interval-1):
@@ -496,6 +507,9 @@ def save_state_dict(student,student1,teacher, args):
     torch.save(params, args.model_val_path)
 
 scaler = torch.cuda.amp.GradScaler()
+# with accum_fix, student1 gets its own scaler: a scale update after the first optimizer step would otherwise
+# rescale only part of the student1 gradients accumulated since its last step
+scaler1 = torch.cuda.amp.GradScaler() if args.accum_fix else scaler
 
 for epoch in range(0, args.no_epochs):
     loss = train(student,student1,optimizer,optimizer1,train_loader, epoch, device, args, teacher)

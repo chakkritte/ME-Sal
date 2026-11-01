@@ -60,14 +60,19 @@ class AttentionRefinementModule(torch.nn.Module):
 class Decoder_cnn(nn.Module):
     def __init__(self, channels=[960, 112, 40, 24, 16, 16], act="Swish", 
                 output_size=(480,640), readout="simple", 
-                upsampling=[True, True, True, True, True, True]):
+                upsampling=[True, True, True, True, True, True], n_scales=5):
         super(Decoder_cnn, self).__init__()
+        # n_scales=3 uses only out3, out4, out5 (the scales of Decoder_mlp): layers 3 and 4 keep their depth and
+        # upsampling but get no skip connection from out2 and out1
+        assert n_scales in (3, 5)
+        self.n_scales = n_scales
+        skip = 1 if n_scales == 5 else 0
         self.output_size = output_size
         self.deconv_layer0 = _make_output(input=channels[0], output=channels[1], act=act, upsampling=upsampling[0])
         self.deconv_layer1 = _make_output(input=channels[1]+channels[1], output=channels[2], act=act, upsampling=upsampling[1])
         self.deconv_layer2 = _make_output(input=channels[2]+channels[2], output=channels[3], act=act, upsampling=upsampling[2])
-        self.deconv_layer3 = _make_output(input=channels[3]+channels[3], output=channels[4], act=act, upsampling=upsampling[3])
-        self.deconv_layer4 = _make_output(input=channels[4]+channels[4], output=channels[5], act=act, upsampling=upsampling[4])
+        self.deconv_layer3 = _make_output(input=channels[3]+skip*channels[3], output=channels[4], act=act, upsampling=upsampling[3])
+        self.deconv_layer4 = _make_output(input=channels[4]+skip*channels[4], output=channels[5], act=act, upsampling=upsampling[4])
         #self.att=AttentionRefinementModule(channels[5],channels[5])
 
         if readout == "simple":
@@ -90,10 +95,10 @@ class Decoder_cnn(nn.Module):
         x2 = torch.cat((x1, out3), 1)
         x2 = self.deconv_layer2(x2)
 
-        x3 = torch.cat((x2, out2), 1)
+        x3 = torch.cat((x2, out2), 1) if self.n_scales == 5 else x2
         x3 = self.deconv_layer3(x3)
 
-        x4 = torch.cat((x3, out1), 1)
+        x4 = torch.cat((x3, out1), 1) if self.n_scales == 5 else x3
         x4 = self.deconv_layer4(x4)
 
         #x=self.att(x4)

@@ -57,6 +57,7 @@ parser.add_argument('--output_size', default=(480, 640))
 
 parser.add_argument('--mode',default="kd", type=str)
 parser.add_argument('--seed',default=3407, type=int)
+parser.add_argument('--alpha',default=0.9, type=float, help='weight of the soft (teacher) loss; KD.py fixes 0.8')
 
 args = parser.parse_args()
 
@@ -329,7 +330,7 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
     #NLL=nn.NLLLoss(reduction='mean')
 
     temp=1   # increase temp when remove sigmoid from head and use in loss
-    alpha=0.9
+    alpha=args.alpha
 
     for idx, (img, gt, fixations) in enumerate(loader):
         img = img.to(device)
