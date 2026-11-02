@@ -8,10 +8,15 @@ Energy: GPU from the NVML cumulative energy counter (mJ), CPU package from the R
 on /sys/class/powercap/intel-rapl:0/energy_uj). Both counters are read around each trial. Idle power is measured for
 --idle_s seconds before the model runs, and the dynamic energy per image is (E - P_idle * t) / images.
 
+Other models: --zoo <file.py> names a module with build(name) -> nn.Module and example_inputs(name, h, w, device) -> tuple of
+tensors; names not in models/registry.py are built from it and called as model(*example_inputs).
+
 Usage: python bench_latency.py --models eeeac2_mlp eeeac2 --device cuda --out_json results/bench_cuda.json
        python bench_latency.py --models eeeac2_mlp --device cpu --threads 6 --iters 200
+       python bench_latency.py --models fastsal --zoo zoo.py --size 480 640 --device cuda
 """
 import argparse
+import importlib.util
 import json
 import os
 import platform
@@ -31,7 +36,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--models', nargs='+', required=True, help='short names from models/registry.py')
 parser.add_argument('--device', default='cuda', choices=['cuda', 'cpu'])
 parser.add_argument('--batch', default=1, type=int)
-parser.add_argument('--size', default=384, type=int, help='input height and width (training and evaluation use 384)')
+parser.add_argument('--size', default=[384], type=int, nargs='+',
+                    help='input size: one value (square) or height width (training and evaluation use 384)')
+parser.add_argument('--zoo', default='', help='python file with build(name) and example_inputs(name, h, w, device)')
 parser.add_argument('--output_size', default=[480, 640], type=int, nargs=2, help='output map size (SALICON)')
 parser.add_argument('--warmup', default=50, type=int)
 parser.add_argument('--iters', default=500, type=int, help='timed passes per trial')
@@ -132,25 +139,54 @@ def idle_power(rapl, nvml):
     return (None if eg is None else eg / (t1 - t0)), (None if ec is None else ec / (t1 - t0))
 
 
-def bench(name, rapl, nvml):
+def load_zoo(path):
+    spec = importlib.util.spec_from_file_location('latency_zoo', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class FirstArg(torch.nn.Module):
+    """Calls model(x, *extra) so that ptflops, which passes a single tensor, can count models with extra inputs."""
+
+    def __init__(self, model, extra):
+        super().__init__()
+        self.model, self.extra = model, extra
+
+    def forward(self, x):
+        return self.model(x, *self.extra)
+
+
+def build(name, zoo, h, w, device):
+    """Returns the model in eval mode and its batch-args.batch inputs on device."""
+    if name in MODELS:
+        model = getattr(backbone, MODELS[name])(num_channels=3, train_enc=True, load_weight=1,
+                                               output_size=tuple(args.output_size), readout='simple')
+        return model.eval(), (torch.randn(args.batch, 3, h, w, device=device),)
+    if zoo is None:
+        raise SystemExit(f'{name} is not in models/registry.py and no --zoo was given')
+    xs = tuple(zoo.example_inputs(name, h, w, device))
+    return zoo.build(name).eval(), tuple(x.expand(args.batch, *x.shape[1:]).contiguous() for x in xs)
+
+
+def bench(name, rapl, nvml, zoo):
     torch.manual_seed(args.seed)
-    model = getattr(backbone, MODELS[name])(num_channels=3, train_enc=True, load_weight=1,
-                                           output_size=tuple(args.output_size), readout='simple')
-    model.eval()
+    h, w = (args.size * 2)[:2]
+    model, xs = build(name, zoo, h, w, 'cpu')
     n_params = sum(p.numel() for p in model.parameters())
     macs = None
     if args.macs:
         from ptflops import get_model_complexity_info
         with torch.no_grad():
-            macs, _ = get_model_complexity_info(model, (3, args.size, args.size), as_strings=False,
+            macs, _ = get_model_complexity_info(FirstArg(model, [x[:1] for x in xs[1:]]), (3, h, w), as_strings=False,
                                                 print_per_layer_stat=False, verbose=False)
     model = model.to(args.device)
-    x = torch.randn(args.batch, 3, args.size, args.size, device=args.device)
+    xs = tuple(x.to(args.device) for x in xs)
 
     p_idle_gpu, p_idle_cpu = idle_power(rapl, nvml)
     with torch.no_grad():
         for _ in range(args.warmup):
-            model(x)
+            model(*xs)
         sync()
         times, trials = [], []
         for _ in range(args.trials):
@@ -160,7 +196,7 @@ def bench(name, rapl, nvml):
             for _ in range(args.iters):
                 sync()
                 s = time.perf_counter()
-                model(x)
+                model(*xs)
                 sync()
                 ts.append((time.perf_counter() - s) * 1e3)
             g1, c1, t1 = nvml.read(), rapl.read(), time.perf_counter()
@@ -181,7 +217,7 @@ def bench(name, rapl, nvml):
         v = [t[k] for t in trials if t[k] is not None]
         return (statistics.mean(v), statistics.stdev(v) if len(v) > 1 else None) if v else (None, None)
 
-    out = {'model': name, 'class': MODELS[name], 'params_m': n_params / 1e6, 'gmacs': None if macs is None else macs / 1e9,
+    out = {'model': name, 'class': MODELS.get(name, 'zoo'), 'input_hw': [h, w], 'params_m': n_params / 1e6, 'gmacs': None if macs is None else macs / 1e9,
            'latency_ms_mean': float(a.mean()), 'latency_ms_std': float(a.std(ddof=1)),
            'latency_ms_median': float(np.median(a)), 'latency_ms_p5': float(np.percentile(a, 5)),
            'latency_ms_p95': float(np.percentile(a, 95)), 'latency_ms_min': float(a.min()),
@@ -190,7 +226,7 @@ def bench(name, rapl, nvml):
     for k in ('gpu_power_w', 'cpu_power_w', 'gpu_mj_per_image', 'cpu_mj_per_image', 'gpu_dynamic_mj_per_image',
               'cpu_dynamic_mj_per_image'):
         out[k + '_mean'], out[k + '_std_over_trials'] = tmean(k)
-    del model, x
+    del model, xs
     if args.device == 'cuda':
         torch.cuda.empty_cache()
     return out
@@ -201,6 +237,7 @@ def main():
         torch.set_num_threads(args.threads)
     torch.backends.cudnn.benchmark = bool(args.cudnn_benchmark)
     rapl, nvml = Rapl(), Nvml(args.device == 'cuda')
+    zoo = load_zoo(args.zoo) if args.zoo else None
     env = {'torch': torch.__version__, 'cuda': torch.version.cuda, 'cudnn': torch.backends.cudnn.version(),
            'cudnn_benchmark': bool(args.cudnn_benchmark), 'device': args.device, 'cpu': cpu_name(),
            'cpu_threads_torch': torch.get_num_threads(), 'gpu': nvml.name if nvml.ok else None,
@@ -210,7 +247,7 @@ def main():
     print(json.dumps({k: v for k, v in env.items() if k != 'args'}))
     results = []
     for name in args.models:
-        r = bench(name, rapl, nvml)
+        r = bench(name, rapl, nvml, zoo)
         results.append(r)
         f = lambda v, fmt: '-' if v is None else fmt % v  # noqa: E731
         print(f"{name}: {r['latency_ms_mean']:.3f} +- {r['latency_ms_std']:.3f} ms (median {r['latency_ms_median']:.3f}, "
