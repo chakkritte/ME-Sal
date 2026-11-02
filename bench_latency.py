@@ -43,6 +43,9 @@ parser.add_argument('--output_size', default=[480, 640], type=int, nargs=2, help
 parser.add_argument('--warmup', default=50, type=int)
 parser.add_argument('--iters', default=500, type=int, help='timed passes per trial')
 parser.add_argument('--trials', default=5, type=int)
+parser.add_argument('--slow_ms', default=0, type=float,
+                    help='if the mean of the last 5 warm-up passes exceeds this (ms), use --slow_iters per trial (0 = off)')
+parser.add_argument('--slow_iters', default=20, type=int)
 parser.add_argument('--threads', default=0, type=int, help='CPU threads for torch (0 = torch default)')
 parser.add_argument('--cudnn_benchmark', default=1, type=int)
 parser.add_argument('--idle_s', default=10.0, type=float, help='idle power measurement before each model (0 = skip)')
@@ -185,15 +188,21 @@ def bench(name, rapl, nvml, zoo):
 
     p_idle_gpu, p_idle_cpu = idle_power(rapl, nvml)
     with torch.no_grad():
+        wts = []
         for _ in range(args.warmup):
+            sync()
+            s = time.perf_counter()
             model(*xs)
-        sync()
+            sync()
+            wts.append((time.perf_counter() - s) * 1e3)
+        warm_ms = statistics.mean(wts[-5:])
+        iters = args.slow_iters if args.slow_ms and warm_ms > args.slow_ms else args.iters
         times, trials = [], []
         for _ in range(args.trials):
             time.sleep(args.pause_s)
             ts = []
             g0, c0, t0 = nvml.read(), rapl.read(), time.perf_counter()
-            for _ in range(args.iters):
+            for _ in range(iters):
                 sync()
                 s = time.perf_counter()
                 model(*xs)
@@ -201,7 +210,7 @@ def bench(name, rapl, nvml, zoo):
                 ts.append((time.perf_counter() - s) * 1e3)
             g1, c1, t1 = nvml.read(), rapl.read(), time.perf_counter()
             dur, eg, ec = t1 - t0, nvml.joules(g0, g1), rapl.joules(c0, c1)
-            n_img = args.iters * args.batch
+            n_img = iters * args.batch
             tr = {'mean_ms': statistics.mean(ts), 'std_ms': statistics.stdev(ts), 'duration_s': dur,
                   'gpu_energy_j': eg, 'cpu_energy_j': ec,
                   'gpu_power_w': None if eg is None else eg / dur, 'cpu_power_w': None if ec is None else ec / dur,
@@ -221,6 +230,7 @@ def bench(name, rapl, nvml, zoo):
            'latency_ms_mean': float(a.mean()), 'latency_ms_std': float(a.std(ddof=1)),
            'latency_ms_median': float(np.median(a)), 'latency_ms_p5': float(np.percentile(a, 5)),
            'latency_ms_p95': float(np.percentile(a, 95)), 'latency_ms_min': float(a.min()),
+           'warmup_last5_mean_ms': warm_ms, 'iters_per_trial': iters,
            'trial_mean_ms_std': statistics.stdev([t['mean_ms'] for t in trials]) if len(trials) > 1 else None,
            'idle_gpu_power_w': p_idle_gpu, 'idle_cpu_power_w': p_idle_cpu, 'n_timed': int(a.size), 'trials': trials}
     for k in ('gpu_power_w', 'cpu_power_w', 'gpu_mj_per_image', 'cpu_mj_per_image', 'gpu_dynamic_mj_per_image',
