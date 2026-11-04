@@ -38,6 +38,7 @@ parser.add_argument('--input_size', default=384, type=int)
 parser.add_argument('--batch_size', default=16, type=int)
 parser.add_argument('--device', default='cuda')
 parser.add_argument('--limit', default=0, type=int)
+parser.add_argument('--bits', default=8, type=int, choices=[8, 16], help='PNG bit depth (16 keeps the low values that 8 bits round to 0)')
 parser.add_argument('--out_dir', required=True)
 args = parser.parse_args()
 
@@ -74,7 +75,10 @@ with torch.no_grad():
                 p = F.interpolate(p, size=(h, w), mode='bilinear', align_corners=False)
             p = p[0, 0].cpu().numpy()
             p = np.clip(p / max(float(p.max()), 1e-12), 0, 1)
-            Image.fromarray(np.round(p * 255).astype(np.uint8)).save(os.path.join(map_dir, n[:-4] + '.png'))
+            if args.bits == 16:
+                Image.fromarray(np.round(p * 65535).astype(np.uint16)).save(os.path.join(map_dir, n[:-4] + '.png'))
+            else:
+                Image.fromarray(np.round(p * 255).astype(np.uint8)).save(os.path.join(map_dir, n[:-4] + '.png'))
         print(f'{b + len(batch)}/{len(names)}', flush=True)
 
 zip_path = os.path.join(args.out_dir, 'submission.zip')
@@ -94,7 +98,7 @@ def sha256(path):
 commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
 json.dump({'model': args.model, 'ckpt': os.path.abspath(args.ckpt), 'ckpt_sha256': sha256(args.ckpt), 'key': args.key,
            'input_size': args.input_size, 'img_dir': os.path.abspath(args.img_dir), 'n_maps': len(names),
-           'scaling': 'map / max, 8-bit', 'zip': os.path.abspath(zip_path), 'zip_sha256': sha256(zip_path),
+           'scaling': f'map / max, {args.bits}-bit', 'zip': os.path.abspath(zip_path), 'zip_sha256': sha256(zip_path),
            'code_commit': commit, 'seconds': round(time.time() - tic, 1)},
           open(os.path.join(args.out_dir, 'manifest.json'), 'w'), indent=1)
 print('wrote', zip_path)
