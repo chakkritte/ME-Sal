@@ -1,0 +1,15 @@
+darmo==0.1.15
+timm==1.0.20
+kornia==0.7.1
+opencv-python==4.9.0.80
+ptflops==0.7.2.2
+h5py==3.10.0
+scikit-image==0.22.0
+requests==2.32.3
+matplotlib==3.10.0
+gdown==5.1.0
+numpy==1.26.4
+scipy==1.15.2
+pandas==2.2.3
+nvidia-ml-py==12.570.86
+codecarbon==2.3.4
