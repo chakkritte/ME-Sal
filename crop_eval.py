@@ -10,6 +10,8 @@ Maps:
                 normalization, output 480 x 640 with the model's fixed blur, bilinear resize to the GT size)
   --arm center  window centered in the image (no map)
   --arm oracle  ground-truth saliency map of the same image (upper reference: built from the fixations it is scored on)
+  --arm zoo     published model with its own code, weights and preprocessing (zoo_models.py; --zoo, --ckpt): its
+                official output map (480 x 640) resized bilinearly to the GT size; search and scoring as for --arm model
 Datasets, loaders and the fixation definition are those of eval_xdata.py.
 
 Example:
@@ -80,7 +82,9 @@ def check_search(m, wh, ww, y, x, rng, n=500):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--arm', required=True, choices=('model', 'center', 'oracle'))
+    parser.add_argument('--arm', required=True, choices=('model', 'center', 'oracle', 'zoo'))
+    parser.add_argument('--zoo', choices=('fastsal_a', 'semipkd'), help='--arm zoo: published model')
+    parser.add_argument('--zoo_dir', default='/mnt/nvme1/proj/2026/ME-Sal/paper/runs/latency/zoo')
     parser.add_argument('--model', choices=sorted(MODELS))
     parser.add_argument('--ckpt', default='')
     parser.add_argument('--key', default='student', help="checkpoint key ('student', 'teacher', or 'none')")
@@ -116,7 +120,15 @@ def main():
         model.load_state_dict(state, strict=True)
         model = model.to(args.device).eval()
 
+    adapter = None
+    if args.arm == 'zoo':
+        from zoo_models import ZooAdapter
+        assert args.zoo and args.ckpt, '--arm zoo needs --zoo and --ckpt'
+        adapter = ZooAdapter(args.zoo, args.ckpt, args.device, args.zoo_dir)
+
     dataset = NativeFixationDataset(args.dataset_dir, args.dataset, input_size=args.input_size)
+    if adapter is not None:
+        dataset.transform = adapter.transform  # the model's own preprocessing (PIL image -> tensor)
     n_total = len(dataset) if not args.limit else min(args.limit, len(dataset))
     loader = torch.utils.data.DataLoader(torch.utils.data.Subset(dataset, range(n_total)), batch_size=args.batch_size,
                                          shuffle=False, num_workers=args.no_workers, collate_fn=collate)
@@ -125,10 +137,12 @@ def main():
     with torch.no_grad():
         for img, sals, fixs, idxs, hs, ws in loader:
             pred = model(img.to(args.device)).float().cpu() if model is not None else None
+            if adapter is not None:
+                pred = adapter.predict(img)
             for i, idx in enumerate(idxs):
                 g, fix = sals[i].numpy(), fixs[i].numpy() > 0
                 h, w = g.shape
-                if args.arm == 'model':
+                if args.arm in ('model', 'zoo'):
                     m = F.interpolate(pred[i:i + 1].unsqueeze(1), size=(h, w), mode='bilinear',
                                       align_corners=False)[0, 0].numpy().astype(np.float64)
                 elif args.arm == 'oracle':
@@ -161,6 +175,8 @@ def main():
                'n_images': len(rows), 'n_no_fix': sum(r['n_fix'] == 0 for r in rows), 'checked': min(n_checked, args.check),
                'scales': list(SCALES), 'device': args.device, 'seed': args.seed, 'code_commit': commit,
                'seconds': round(time.time() - tic, 1)}
+    if args.arm == 'zoo':
+        summary['zoo'] = args.zoo
     for s in SCALES:
         v = np.array([r[f'cov_s{s}'] for r in rows], dtype=np.float64)
         summary[f'cov_s{s}'] = float(np.nanmean(v))
