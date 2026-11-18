@@ -29,6 +29,15 @@ def _make_output(input, output, act="ReLU", upsampling=True):
                 nn.Sigmoid(),
             )
 
+def _make_output_sep(input, output, act="ReLU", upsampling=True):
+    # _make_output with the dense 3x3 convolution replaced by a depthwise 3x3 + pointwise 1x1 convolution
+    layers = [nn.Conv2d(input, input, kernel_size=3, padding=1, groups=input, bias=False),
+              nn.Conv2d(input, output, kernel_size=1, bias=False),
+              nn.ReLU(inplace=True) if act == "ReLU" else MemoryEfficientSwish()]
+    if upsampling:
+        layers.append(nn.UpsamplingNearest2d(scale_factor=2))
+    return nn.Sequential(*layers)
+
 #Attention PA+ARM with parellel arrangment, added and 1*1 conv
 class AttentionRefinementModule(torch.nn.Module):
     def __init__(self, in_channels, out_channels):
@@ -60,23 +69,26 @@ class AttentionRefinementModule(torch.nn.Module):
 class Decoder_cnn(nn.Module):
     def __init__(self, channels=[960, 112, 40, 24, 16, 16], act="Swish", 
                 output_size=(480,640), readout="simple", 
-                upsampling=[True, True, True, True, True, True], n_scales=5):
+                upsampling=[True, True, True, True, True, True], n_scales=5, separable=False):
         super(Decoder_cnn, self).__init__()
+        # separable=True: every hidden 3x3 convolution is depthwise 3x3 + pointwise 1x1 (the 1-channel Sigmoid
+        # prediction layer is unchanged)
+        _make_output_h = _make_output_sep if separable else _make_output
         # n_scales=3 uses only out3, out4, out5 (the scales of Decoder_mlp): layers 3 and 4 keep their depth and
         # upsampling but get no skip connection from out2 and out1
         assert n_scales in (3, 5)
         self.n_scales = n_scales
         skip = 1 if n_scales == 5 else 0
         self.output_size = output_size
-        self.deconv_layer0 = _make_output(input=channels[0], output=channels[1], act=act, upsampling=upsampling[0])
-        self.deconv_layer1 = _make_output(input=channels[1]+channels[1], output=channels[2], act=act, upsampling=upsampling[1])
-        self.deconv_layer2 = _make_output(input=channels[2]+channels[2], output=channels[3], act=act, upsampling=upsampling[2])
-        self.deconv_layer3 = _make_output(input=channels[3]+skip*channels[3], output=channels[4], act=act, upsampling=upsampling[3])
-        self.deconv_layer4 = _make_output(input=channels[4]+skip*channels[4], output=channels[5], act=act, upsampling=upsampling[4])
+        self.deconv_layer0 = _make_output_h(input=channels[0], output=channels[1], act=act, upsampling=upsampling[0])
+        self.deconv_layer1 = _make_output_h(input=channels[1]+channels[1], output=channels[2], act=act, upsampling=upsampling[1])
+        self.deconv_layer2 = _make_output_h(input=channels[2]+channels[2], output=channels[3], act=act, upsampling=upsampling[2])
+        self.deconv_layer3 = _make_output_h(input=channels[3]+skip*channels[3], output=channels[4], act=act, upsampling=upsampling[3])
+        self.deconv_layer4 = _make_output_h(input=channels[4]+skip*channels[4], output=channels[5], act=act, upsampling=upsampling[4])
         #self.att=AttentionRefinementModule(channels[5],channels[5])
 
         if readout == "simple":
-            self.deconv_layer5 = _make_output(input=channels[5], output=channels[5], act=act, upsampling=upsampling[5])
+            self.deconv_layer5 = _make_output_h(input=channels[5], output=channels[5], act=act, upsampling=upsampling[5])
             output_number = channels[5]
         else: 
             self.deconv_layer5 = ReadOut(input=channels[5], output=1, act=act)

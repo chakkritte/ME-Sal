@@ -105,6 +105,8 @@ if args.student == "eeeac2":
     student = EEEAC2_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac2_cnn3":
     student = EEEAC2_CNN3(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "eeeac2_cnn3dw":
+    student = EEEAC2_CNN3DW(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac2_mlp":
     student = EEEAC2_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "eeeac2_tran":
