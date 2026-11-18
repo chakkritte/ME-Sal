@@ -853,6 +853,15 @@ class EEEAC2_CNN3DW(EEEAC2_CNN):
         super(EEEAC2_CNN3DW, self).__init__(num_channels, train_enc, load_weight, output_size, readout)
         self.head = Decoder_cnn(channels=[960, 112, 40, 24, 16, 16], act="Swish", output_size=output_size, readout=readout, n_scales=3, separable=True)
 
+class EEEAC2_CNN3LR(EEEAC2_CNN):
+    # EEEAC2_CNN3 with upsampling only in the first two layers: every later layer works at 1/8 (48 x 48 for a 384 input),
+    # then one bilinear resize to the output size, as in the MLP decoder (resolution-matched CNN decoder control)
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EEEAC2_CNN3LR, self).__init__(num_channels, train_enc, load_weight, output_size, readout)
+        self.head = Decoder_cnn(channels=[960, 112, 40, 24, 16, 16], act="Swish", output_size=output_size, readout=readout, n_scales=3,
+                                upsampling=[True, True, False, False, False, False])
+
 class EEEAC2_MLP(nn.Module):
 
     def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
@@ -886,6 +895,13 @@ class EEEAC2_MLP(nn.Module):
         x = self.head(out1, out2, out3, out4, out5)
         return x
 
+
+class EEEAC2_MLPDW(EEEAC2_MLP):
+    # EEEAC2_MLP with one depthwise 3x3 convolution after the 1x1 fusion at 1/8 (minimal learned spatial mixing control)
+
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(EEEAC2_MLPDW, self).__init__(num_channels, train_enc, load_weight, output_size, readout)
+        self.head = Decoder_mlp(channels=[960, 112, 40, 24, 16, 16], act="Swish", output_size=output_size, readout=readout, spatial_mix=True)
 
 class EEEAC2_Tran(nn.Module):
 

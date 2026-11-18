@@ -147,8 +147,10 @@ class MLP(nn.Module):
 class Decoder_mlp(nn.Module):
     def __init__(self, channels=[960, 112, 40, 24, 16, 16], act="Swish", 
                 output_size=(480,640), readout="simple", 
-                upsampling=[True, True, True, True, True, True]):
+                upsampling=[True, True, True, True, True, True], spatial_mix=False):
         super(Decoder_mlp, self).__init__()
+        # spatial_mix=True: one learned depthwise 3x3 convolution (+ activation) after the 1x1 fusion, at 1/8 resolution
+        self.spatial_mix = spatial_mix
         self.output_size = output_size
         # self.linear_c5 = MLP(input_dim=channels[0], embed_dim=channels[2]+channels[2]+channels[5])
         # self.linear_c4 = MLP(input_dim=channels[1], embed_dim=channels[2]+channels[2]+channels[5])
@@ -177,6 +179,10 @@ class Decoder_mlp(nn.Module):
             nn.Conv2d(in_channels=out_dim*3, out_channels=out_dim, kernel_size = 1, bias = False),
             nn.ReLU(inplace=True) if act == "ReLU" else MemoryEfficientSwish()
         )
+        if spatial_mix:
+            self.mix = nn.Sequential(
+                nn.Conv2d(out_dim, out_dim, kernel_size=3, padding=1, groups=out_dim, bias=False),
+                nn.ReLU(inplace=True) if act == "ReLU" else MemoryEfficientSwish())
         
     def forward(self, out1, out2, out3, out4, out5):
         
@@ -205,6 +211,8 @@ class Decoder_mlp(nn.Module):
         # out1 = F.interpolate(out1, size=self.output_size,mode='bilinear',align_corners=False)
         
         x=self.linear_fuse(torch.cat((out5,out4,out3),dim=1))
+        if self.spatial_mix:
+            x = self.mix(x)
        
         #x=self.att5(x)
         
