@@ -55,6 +55,8 @@ parser.add_argument('--accum_fix',default=0, type=int,
                     help='1: accumulate gradients over batch_size_mul mini-batches. The default (0) keeps the original loop, which '
                          'zeroes the gradients every mini-batch, so only every batch_size_mul-th mini-batch updates the model')
 
+parser.add_argument('--alpha1',default=0.5, type=float,
+                    help='weight of the soft (teacher) loss of the compact student1; 0.5 reproduces the R1 single arm')
 args = parser.parse_args()
 
 ########### to fix the seeds
@@ -375,7 +377,7 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
     total_loss = 0.0
     cur_loss = 0.0
     alpha=0.5
-    alpha1=0.5
+    alpha1=args.alpha1
     temp=1
 
     hard_loss=0
