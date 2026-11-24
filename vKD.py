@@ -58,6 +58,14 @@ parser.add_argument('--output_size', default=(480, 640))
 parser.add_argument('--mode',default="kd", type=str)
 parser.add_argument('--seed',default=3407, type=int)
 parser.add_argument('--alpha',default=0.9, type=float, help='weight of the soft (teacher) loss; KD.py fixes 0.8')
+parser.add_argument('--nss_sig_coeff', default=0.0, type=float,
+                    help='weight of the fixation term 1 - sigmoid(NSS) of Semi-PKD, added to the total loss outside the alpha mix; '
+                         '0 (default) = off. (The legacy --nss flag adds +NSS and would lower NSS; do not use it.)')
+parser.add_argument('--teacher_ckpts', default='', type=str,
+                    help='comma-separated Stage 1 checkpoints (key student); if set, the teacher is the mean of their maps '
+                         '(training-time teacher only) and --model_salicon_path is ignored')
+parser.add_argument('--input_hw', nargs=2, type=int, default=[384, 384],
+                    help='SALICON input height and width for training and validation (default 384 384 = paper)')
 
 args = parser.parse_args()
 
@@ -188,8 +196,8 @@ print(args.dataset)
 if args.dataset == 'salicon':
     args.output_size = [480, 640]
     args.input_size = 384
-    train_dataset = data.SaliconDataset(args.dataset_dir, train=True, input_size_h=args.input_size, input_size_w=args.input_size)
-    val_dataset = data.SaliconDataset(args.dataset_dir, train=False, input_size_h=args.input_size, input_size_w=args.input_size)
+    train_dataset = data.SaliconDataset(args.dataset_dir, train=True, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
+    val_dataset = data.SaliconDataset(args.dataset_dir, train=False, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
 
 elif args.dataset == 'mit1003':
     args.output_size = [384, 384]
@@ -237,7 +245,25 @@ if args.dataset != "salicon":
 #      model_load_state_dict(student , teacher, args.model_salicon_path)
 
 #if using pre-trained ImageNet disable below line
-teacher.load_state_dict(torch.load(args.model_salicon_path)["student"], strict=True)
+class MeanTeacher(nn.Module):
+    """Fixed training-time teacher: mean of the saliency maps of several Stage 1 networks."""
+    def __init__(self, nets):
+        super().__init__()
+        self.nets = nn.ModuleList(nets)
+    def forward(self, x):
+        return torch.stack([n(x) for n in self.nets], 0).mean(0)
+
+if args.teacher_ckpts:
+    import copy
+    nets = []
+    for c in args.teacher_ckpts.split(','):
+        t = copy.deepcopy(teacher)
+        t.load_state_dict(torch.load(c, map_location='cpu')["student"], strict=True)
+        nets.append(t)
+    teacher = MeanTeacher(nets)
+    print("teacher = mean of", len(nets), "Stage 1 networks:", args.teacher_ckpts)
+else:
+    teacher.load_state_dict(torch.load(args.model_salicon_path)["student"], strict=True)
 
 print("Teacher:")
 macs, params = get_model_complexity_info(teacher, (3, args.input_size, args.input_size), as_strings=True,
@@ -356,6 +382,8 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
                 #loss_2=L1(pred_map_student / temp, pred_map.detach() / temp)
 
                 final_loss=((1-alpha) * loss_1) + ((alpha*temp*temp) * loss_2)
+                if args.nss_sig_coeff > 0:
+                    final_loss = final_loss + args.nss_sig_coeff * (1 - torch.sigmoid(nss(pred_map_student.float(), fixations.float())))
             
 
                 # final_loss = ((1-alpha)*(loss_func(pred_map_student, gt, fixations, args)) 
@@ -369,6 +397,8 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
 
             else :
                 loss_s = loss_func(pred_map_student, gt, fixations, args)
+                if args.nss_sig_coeff > 0:
+                    loss_s = loss_s + args.nss_sig_coeff * (1 - torch.sigmoid(nss(pred_map_student.float(), fixations.float())))
 
         if args.mode == "kd":
             #scaler.scale(loss + loss_s).backward()
