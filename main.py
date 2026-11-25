@@ -19,6 +19,7 @@ parser.add_argument("--batch_size", type=int, default=64)
 parser.add_argument("--dataset_dir", type=str, default="data/")
 parser.add_argument('--input_size_h',default=384, type=int)
 parser.add_argument('--input_size_w',default=384, type=int)
+parser.add_argument('--input_hw', nargs=2, type=int, default=[384, 384], help='SALICON input height and width (default 384 384 = paper)')
 parser.add_argument('--no_workers',default=8, type=int)
 parser.add_argument('--no_epochs',default=10, type=int)
 parser.add_argument('--log_interval',default=20, type=int)
@@ -212,8 +213,8 @@ print(args.dataset)
 if args.dataset == 'salicon':
     args.output_size = [480, 640]
     args.input_size = 384
-    train_dataset = data.SaliconDataset(args.dataset_dir, train=True, input_size_h=args.input_size, input_size_w=args.input_size)
-    val_dataset = data.SaliconDataset(args.dataset_dir, train=False, input_size_h=args.input_size, input_size_w=args.input_size)
+    train_dataset = data.SaliconDataset(args.dataset_dir, train=True, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
+    val_dataset = data.SaliconDataset(args.dataset_dir, train=False, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
 
 elif args.dataset == 'mit1003':
     args.output_size = [384, 384]

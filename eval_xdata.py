@@ -86,7 +86,7 @@ class NativeFixationDataset(torch.utils.data.Dataset):
         assert set(self.x) == set(self.y) == set(self.f), f'{name}: stimuli, saliency and fixations do not match'
         self.ids = sorted(self.x)
         self.transform = transforms.Compose([
-            transforms.Resize((input_size, input_size)),
+            transforms.Resize(input_size if isinstance(input_size, tuple) else (input_size, input_size)),
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
         ])
@@ -193,12 +193,14 @@ def sha256(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model', required=True, choices=sorted(MODELS))
+    parser.add_argument('--model', default='', choices=[''] + sorted(MODELS))
+    parser.add_argument('--zoo', default='', help="published model via zoo_models.ZooAdapter (e.g. 'semipkd'); replaces --model/--key")
     parser.add_argument('--ckpt', required=True)
     parser.add_argument('--key', default='student', help="checkpoint key ('student', 'teacher', or 'none')")
     parser.add_argument('--dataset', required=True, choices=DATASETS)
     parser.add_argument('--dataset_dir', default='data/')
     parser.add_argument('--input_size', default=384, type=int)
+    parser.add_argument('--input_hw', nargs=2, type=int, default=None, help='input H W (overrides --input_size; semipkd: 288 384)')
     parser.add_argument('--output_size', default='480,640', help='model output size H,W before resizing to the GT')
     parser.add_argument('--batch_size', default=16, type=int)
     parser.add_argument('--no_workers', default=4, type=int)
@@ -216,15 +218,20 @@ def main():
     torch.backends.cudnn.deterministic = True
 
     output_size = tuple(int(v) for v in args.output_size.split(','))
-    model = getattr(backbone, MODELS[args.model])(num_channels=3, train_enc=True, load_weight=1,
-                                                  output_size=output_size, readout='simple')
-    state = torch.load(args.ckpt, map_location='cpu')
-    if args.key != 'none':
-        state = state[args.key]
-    model.load_state_dict(state, strict=True)
-    model = model.to(args.device).eval()
+    if args.zoo:
+        from zoo_models import ZooAdapter
+        model = ZooAdapter(args.zoo, args.ckpt, device=args.device).predict  # own forward and post-processing, 480 x 640
+    else:
+        model = getattr(backbone, MODELS[args.model])(num_channels=3, train_enc=True, load_weight=1,
+                                                      output_size=output_size, readout='simple')
+        state = torch.load(args.ckpt, map_location='cpu')
+        if args.key != 'none':
+            state = state[args.key]
+        model.load_state_dict(state, strict=True)
+        model = model.to(args.device).eval()
 
-    dataset = NativeFixationDataset(args.dataset_dir, args.dataset, input_size=args.input_size)
+    dataset = NativeFixationDataset(args.dataset_dir, args.dataset,
+                                    input_size=tuple(args.input_hw) if args.input_hw else args.input_size)
     stats = FixationStats(fixation_table(dataset, args.cache_dir or None), args.seed)
     n_total = len(dataset) if not args.limit else min(args.limit, len(dataset))
     loader = torch.utils.data.DataLoader(torch.utils.data.Subset(dataset, range(n_total)), batch_size=args.batch_size,
@@ -255,9 +262,9 @@ def main():
     except OSError:
         commit = ''
     summary = {
-        'model': args.model, 'ckpt': os.path.abspath(args.ckpt), 'ckpt_sha256': sha256(args.ckpt), 'key': args.key,
+        'model': args.model or ('zoo:' + args.zoo), 'ckpt': os.path.abspath(args.ckpt), 'ckpt_sha256': sha256(args.ckpt), 'key': args.key,
         'dataset': args.dataset, 'protocol': 'native-resolution zero-shot (eval_xdata.py)', 'n_images': len(rows),
-        'input_size': args.input_size, 'output_size': list(output_size), 'device': args.device, 'seed': args.seed,
+        'input_size': list(args.input_hw) if args.input_hw else args.input_size, 'output_size': list(output_size), 'device': args.device, 'seed': args.seed,
         'code_commit': commit, 'seconds': round(time.time() - tic, 1),
         'n_img_gt_size_mismatch': sum((r['img_h'], r['img_w']) != (r['gt_h'], r['gt_w']) for r in rows),
     }

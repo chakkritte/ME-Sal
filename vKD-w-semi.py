@@ -71,6 +71,12 @@ parser.add_argument('--seed',default=3407, type=int)
 
 parser.add_argument('--unlabel',default="imval", type=str)
 parser.add_argument('--unlabel_path',default="/mnt/nvme1/proj/datasets/mscoco", type=str)
+parser.add_argument('--ema', default=0.0, type=float, help='EMA decay of the student weights (e.g. 0.999); 0 (default) = off. '
+                    'When on, the EMA student is validated and saved under the key student')
+parser.add_argument('--ema_target_w', default=0.0, type=float, help='unlabeled target = (1-w) teacher + w EMA student (Semi-PKD: 0.5); needs --ema')
+parser.add_argument('--unl_aug', default='trivial', choices=['trivial', 'simple'], help="unlabeled augmentation: 'trivial' (default, 2025) "
+                    "= flip + color jitter + TrivialAugmentWide; 'simple' = flip + color jitter (Semi-PKD)")
+parser.add_argument('--fp32_loss', default=0, type=int, help='1 = compute the losses in float32 outside autocast (fp16 map sums can overflow)')
 parser.add_argument('--fix_seed', default=0, type=int, help='1 = seed Python, NumPy and PyTorch with --seed (default 0 = 2025 behavior, unseeded)')
 
 args = parser.parse_args()
@@ -278,6 +284,9 @@ class MSCOCO(DataLoader):
             transforms.ToTensor(),
             transforms.Normalize(self.mean, self.std),
         ])
+        if args.unl_aug == 'simple':
+            self.img_transform = transforms.Compose([t for t in self.img_transform.transforms
+                                                     if not isinstance(t, transforms.TrivialAugmentWide)])
         
     def __getitem__(self, idx):
         img_id = self.img_ids[idx]
@@ -468,6 +477,9 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
         
         with torch.cuda.amp.autocast():
             pred_map_student = student(img)
+        with torch.cuda.amp.autocast(enabled=not args.fp32_loss):
+            if args.fp32_loss and args.mode == "kd":
+                pred_map_student, pred_map = pred_map_student.float(), pred_map.float()
             if args.mode == "kd":
 
                 loss_1=loss_func(pred_map_student, gt, fixations, args)  # use sigmoid here 
@@ -510,6 +522,7 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
         if idx % args.batch_size_mul == 0:
             scaler.step(optimizer)
             scaler.update()
+            ema_update(student)
 
 
         if idx%args.log_interval==(args.log_interval-1):
@@ -546,8 +559,14 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
                 with torch.no_grad():
                     pred_map = teacher(img)
 
+        if ema_model is not None and args.ema_target_w > 0:
+            with torch.no_grad(), torch.cuda.amp.autocast():
+                pred_map = (1 - args.ema_target_w) * pred_map + args.ema_target_w * ema_model(img)
         with torch.cuda.amp.autocast():
             pred_map_student = student(img)
+        with torch.cuda.amp.autocast(enabled=not args.fp32_loss):
+            if args.fp32_loss:
+                pred_map_student, pred_map = pred_map_student.float(), pred_map.float()
             if args.mode == "kd":
 
                 # loss_1=loss_func(pred_map_student, gt, fixations, args)  # use sigmoid here 
@@ -574,6 +593,7 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
         if idx % args.batch_size_mul == 0:
             scaler.step(optimizer)
             scaler.update()
+            ema_update(student)
 
 
         if idx%args.log_interval==(args.log_interval-1):
@@ -612,6 +632,23 @@ def save_state_dict(student , teacher, args):
 
 scaler = torch.cuda.amp.GradScaler()
 
+ema_model = None
+if args.ema > 0:
+    import copy
+    ema_model = copy.deepcopy(student.module if hasattr(student, 'module') else student).eval()
+    for q in ema_model.parameters():
+        q.requires_grad_(False)
+
+@torch.no_grad()
+def ema_update(net):
+    if ema_model is None:
+        return
+    src = net.module if hasattr(net, 'module') else net
+    for q, w in zip(ema_model.parameters(), src.parameters()):
+        q.mul_(args.ema).add_(w.detach(), alpha=1 - args.ema)
+    for q, w in zip(ema_model.buffers(), src.buffers()):
+        q.copy_(w)
+
 # with torch.no_grad():
 #     _ = validate(teacher, val_loader, 0, device)
 
@@ -625,7 +662,7 @@ for epoch in range(0, args.no_epochs):
     with torch.no_grad():
         if args.mode == "kd":
             _ = validate(teacher, val_loader, epoch, device)
-            cc_loss = validate(student, val_loader, epoch, device)
+            cc_loss = validate(student if ema_model is None else ema_model, val_loader, epoch, device)
         else :
             cc_loss = validate(student, val_loader, epoch, device)
 
@@ -634,5 +671,5 @@ for epoch in range(0, args.no_epochs):
         if best_loss <= cc_loss:
             best_loss = cc_loss
             print('[{:2d},  save, {}]'.format(epoch, args.model_val_path))
-            save_state_dict(student , teacher, args)
+            save_state_dict(student if ema_model is None else ema_model, teacher, args)
         print()
