@@ -71,6 +71,7 @@ parser.add_argument('--seed',default=3407, type=int)
 
 parser.add_argument('--unlabel',default="imval", type=str)
 parser.add_argument('--unlabel_path',default="/mnt/nvme1/proj/datasets/mscoco", type=str)
+parser.add_argument('--fix_seed', default=0, type=int, help='1 = seed Python, NumPy and PyTorch with --seed (default 0 = 2025 behavior, unseeded)')
 
 args = parser.parse_args()
 
@@ -88,6 +89,8 @@ def fix_seed(seed):
     torch.backends.cudnn.deterministic = True
 
 #fix_seed(args.seed)
+if args.fix_seed:
+    fix_seed(args.seed)
 
 def model_load_state_dict(student , teacher, path_state_dict):
     if args.mode == "kd":
