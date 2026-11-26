@@ -10,6 +10,9 @@ commits; --zoo_dir). The zoo builds random weights; the trained weights are load
   semipkd    Semi-PKD student (EEEA-Net-C2, committed Semi-PKD decoder), checkpoint key 'student'. Input: PIL image
              resized (torchvision Resize, bilinear, antialias) to 288 x 384 (H x W; generate_val.py default img_size),
              ImageNet mean/std. Output: the official forward (sigmoid, 480 x 640, fixed 11 x 11 Gaussian blur).
+  semipkd_teacher  Semi-PKD teacher (PKD/models/backbone.EfficientNetB4 of the vendored committed code, timm
+             tf_efficientnet_b4.aa_in1k encoder built without downloading weights), checkpoint key 'student' (the
+             teacher script saves the raw network, not its EMA copy). Same input and forward as semipkd.
 
 adapter.transform(PIL image) -> normalized tensor; adapter.predict(batch) -> float tensor (B, 480, 640) on the CPU.
 """
@@ -27,7 +30,7 @@ from torchvision import transforms
 
 DEFAULT_ZOO_DIR = '/mnt/nvme1/proj/2026/ME-Sal/paper/runs/latency/zoo'
 DEFAULT_THIRDPARTY = '/mnt/nvme1/proj/2026/ME-Sal/paper/runs/latency/thirdparty'  # vendored official repos
-NAMES = ('fastsal_a', 'semipkd')
+NAMES = ('fastsal_a', 'semipkd', 'semipkd_teacher')
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
 
 
@@ -49,11 +52,28 @@ class _FastSalTransform:
         return self.norm(img)
 
 
+def _build_semipkd_teacher(zoo):
+    import types
+    import timm
+    root = zoo._repo('semipkd')
+    with zoo._vendored([root]):
+        bb = importlib.import_module('PKD.models.backbone')
+        shim = types.SimpleNamespace(
+            create_model=lambda n, pretrained=True, **kw: timm.create_model(n, pretrained=False, **kw))
+        with zoo._patched(bb, 'timm', shim):
+            core = bb.EfficientNetB4(num_channels=3, train_enc=True, load_weight=1, output_size=(480, 640),
+                                     readout='simple')
+    return types.SimpleNamespace(core=core)
+
+
 class ZooAdapter:
     def __init__(self, name, ckpt, device='cuda', zoo_dir=DEFAULT_ZOO_DIR):
         assert name in NAMES, name
         self.name, self.device = name, device
-        wrapper = _load_zoo(zoo_dir).build(name)
+        if name == 'semipkd_teacher':
+            wrapper = _build_semipkd_teacher(_load_zoo(zoo_dir))
+        else:
+            wrapper = _load_zoo(zoo_dir).build(name)
         raw = torch.load(ckpt, map_location='cpu')
         if name == 'fastsal_a':
             sd = {}
@@ -73,7 +93,7 @@ class ZooAdapter:
     @torch.no_grad()
     def predict(self, x):
         y = self.core(x.to(self.device)).float()
-        if self.name == 'semipkd':
+        if self.name in ('semipkd', 'semipkd_teacher'):
             return (y[:, 0] if y.dim() == 4 else y).cpu()
         p = torch.sigmoid(y)[:, 0].cpu().numpy()
         out = []

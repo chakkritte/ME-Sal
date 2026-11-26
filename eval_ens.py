@@ -46,6 +46,8 @@ parser.add_argument('--device', default='cuda')
 parser.add_argument('--limit', default=0, type=int, help='evaluate only the first N images (for tests)')
 parser.add_argument('--seed', default=3407, type=int, help='seeds the AUC-Judd jitter')
 parser.add_argument('--out_dir', required=True)
+parser.add_argument('--split', default='val', choices=['val', 'train'],
+                    help='salicon only: train = SALICON train images with the clean (val) transform, no flip or jitter')
 parser.add_argument('--legacy_bs', default='', help='comma-separated batch sizes; also report the values validate() would '
                     'print (per-batch means, AUC of the first image of each batch), to match a checkpoint to its log')
 args = parser.parse_args()
@@ -69,7 +71,12 @@ for c in ckpts:
     nets.append(m.to(args.device).eval())
 model = lambda x: torch.stack([n(x) for n in nets], 0).mean(0)
 
-dataset = getattr(data, ds_cls)(args.dataset_dir, train=False, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
+if args.split == 'train':
+    assert args.dataset == 'salicon', '--split train is defined for SALICON only'
+    dataset = getattr(data, ds_cls)(args.dataset_dir, train=True, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
+    dataset.train = False  # train image/GT/fixation paths, clean val transform (no mirror, no ColorJitter)
+else:
+    dataset = getattr(data, ds_cls)(args.dataset_dir, train=False, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
 n_total = len(dataset) if not args.limit else min(args.limit, len(dataset))
 subset = torch.utils.data.Subset(dataset, range(n_total))
 loader = torch.utils.data.DataLoader(subset, batch_size=args.batch_size, shuffle=False,
@@ -107,7 +114,7 @@ except OSError:
     commit = ''
 summary = {
     'model': args.model, 'ckpt': [os.path.abspath(c) for c in ckpts], 'ckpt_sha256': [sha256(c) for c in ckpts], 'key': args.key,
-    'dataset': args.dataset, 'n_images': len(rows), 'input_hw': args.input_hw, 'output_size': list(output_size),
+    'dataset': args.dataset, 'split': args.split, 'n_images': len(rows), 'input_hw': args.input_hw, 'output_size': list(output_size),
     'device': args.device, 'seed': args.seed, 'code_commit': commit, 'seconds': round(time.time() - tic, 1),
 }
 for m in ('cc', 'kld', 'nss', 'sim', 'auc'):
