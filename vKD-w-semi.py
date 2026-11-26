@@ -86,6 +86,8 @@ parser.add_argument('--nss_sig_coeff', default=0.0, type=float, help='balanced m
 parser.add_argument('--teacher_ckpts', default='', type=str,
                     help='comma-separated Stage 1 checkpoints (key student): teacher = mean of their maps; overrides --model_salicon_path')
 parser.add_argument('--grad_clip', default=0.0, type=float, help='> 0: clip the gradient norm (after unscaling); 0 = off')
+parser.add_argument('--unl_hw', nargs=2, type=int, default=[288, 384],
+                    help='unlabeled (MS-COCO) input height and width; default 288 384 (2025); the labeled SALICON input is 384 x 384')
 parser.add_argument('--fix_seed', default=0, type=int, help='1 = seed Python, NumPy and PyTorch with --seed (default 0 = 2025 behavior, unseeded)')
 
 args = parser.parse_args()
@@ -324,7 +326,7 @@ def get_imagenet_queue(args, tmp_data_dir):
     return valid_queue
 
 def create_dataset_mscoco(args):
-    args.input_size = [288, 384]
+    args.input_size = list(args.unl_hw)
     
     paths = {
         'mscoco-u': "/unlabeled2017",
