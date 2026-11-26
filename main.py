@@ -55,6 +55,9 @@ parser.add_argument('--accum_fix',default=0, type=int,
                     help='1: accumulate gradients over batch_size_mul mini-batches. The default (0) keeps the original loop, which '
                          'zeroes the gradients every mini-batch, so only every batch_size_mul-th mini-batch updates the model')
 
+parser.add_argument('--nss_sig_coeff', default=0.0, type=float,
+                    help='R16: weight of the Semi-PKD fixation term 1 - sigmoid(NSS) added to the teacher and student losses '
+                         '(real fixations); 0 (default) = off. The legacy --nss adds +NSS; do not use it')
 args = parser.parse_args()
 
 ########### to fix the seeds
@@ -354,6 +357,8 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             with torch.cuda.amp.autocast():
                 pred_map = teacher(img)
                 loss = loss_func(pred_map, gt, fixations, args)
+                if args.nss_sig_coeff > 0:
+                    loss = loss + args.nss_sig_coeff * (1 - torch.sigmoid(nss(pred_map.float(), fixations.float())))
 
         with torch.cuda.amp.autocast():
             pred_map_student = student(img)
@@ -362,6 +367,8 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
                 loss_s = loss_func(pred_map_student, pred_map.detach(), fixations, args)
             else :
                 loss_s = loss_func(pred_map_student, gt, fixations, args)
+            if args.nss_sig_coeff > 0:
+                loss_s = loss_s + args.nss_sig_coeff * (1 - torch.sigmoid(nss(pred_map_student.float(), fixations.float())))
 
         if args.mode == "kd":
             #scaler.scale(loss + loss_s).backward()

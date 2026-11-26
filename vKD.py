@@ -67,6 +67,15 @@ parser.add_argument('--teacher_ckpts', default='', type=str,
 parser.add_argument('--input_hw', nargs=2, type=int, default=[384, 384],
                     help='SALICON input height and width for training and validation (default 384 384 = paper)')
 
+parser.add_argument('--loss_mode', default='legacy', choices=['legacy', 'balanced'],
+                    help="legacy (default) = (1-alpha)*loss_func(GT) + alpha*KLD(teacher); balanced = R16 loss_r16.balanced "
+                         "(gt_w*D(P,G) + t_w*D(P,T) + nss_sig_coeff*(1-sigmoid(NSS)), float32; --alpha unused)")
+parser.add_argument('--gt_w', default=1.0, type=float, help='balanced mode: weight of D(P, GT)')
+parser.add_argument('--t_w', default=1.0, type=float, help='balanced mode: weight of D(P, teacher)')
+parser.add_argument('--fp32_loss', default=0, type=int, help='1 = legacy losses in float32 outside autocast')
+parser.add_argument('--grad_clip', default=0.0, type=float, help='> 0: clip the gradient norm (after unscaling); 0 = off')
+parser.add_argument('--holdout_ids', default='', type=str,
+                    help='file of SALICON train ids: train without them and validate/select on them (val split unused)')
 args = parser.parse_args()
 
 ########### to fix the seeds
@@ -198,6 +207,9 @@ if args.dataset == 'salicon':
     args.input_size = 384
     train_dataset = data.SaliconDataset(args.dataset_dir, train=True, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
     val_dataset = data.SaliconDataset(args.dataset_dir, train=False, input_size_h=args.input_hw[0], input_size_w=args.input_hw[1])
+    if args.holdout_ids:
+        import loss_r16
+        train_dataset, val_dataset = loss_r16.apply_holdout(data, train_dataset, args.dataset_dir, args.input_hw, args.holdout_ids)
 
 elif args.dataset == 'mit1003':
     args.output_size = [384, 384]
@@ -374,7 +386,16 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
         
         with torch.cuda.amp.autocast():
             pred_map_student = student(img)
-            if args.mode == "kd":
+        if args.mode == "kd" and args.loss_mode == 'balanced':
+            import loss_r16
+            final_loss, loss_1, loss_2 = loss_r16.balanced(pred_map_student, gt, pred_map, fixations,
+                                                           args.gt_w, args.t_w, args.nss_sig_coeff)
+        with torch.cuda.amp.autocast(enabled=not args.fp32_loss):
+            if args.fp32_loss and args.mode == "kd" and args.loss_mode == 'legacy':
+                pred_map_student, pred_map = pred_map_student.float(), pred_map.float()
+            if args.mode == "kd" and args.loss_mode == 'balanced':
+                pass
+            elif args.mode == "kd":
 
                 loss_1=loss_func(pred_map_student, gt, fixations, args)  # use sigmoid here 
                 #loss_2=BCE(pred_map_student / temp, pred_map.detach() / temp) # dont use sigmoid if you remove head
@@ -418,6 +439,9 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             cur_loss += loss_s.item()
         
         if idx % args.batch_size_mul == 0:
+            if args.grad_clip > 0:
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
 

@@ -77,6 +77,15 @@ parser.add_argument('--ema_target_w', default=0.0, type=float, help='unlabeled t
 parser.add_argument('--unl_aug', default='trivial', choices=['trivial', 'simple'], help="unlabeled augmentation: 'trivial' (default, 2025) "
                     "= flip + color jitter + TrivialAugmentWide; 'simple' = flip + color jitter (Semi-PKD)")
 parser.add_argument('--fp32_loss', default=0, type=int, help='1 = compute the losses in float32 outside autocast (fp16 map sums can overflow)')
+parser.add_argument('--loss_mode', default='legacy', choices=['legacy', 'balanced'],
+                    help="legacy (default); balanced = R16: labeled gt_w*D(P,G) + t_w*D(P,T) + nss_sig_coeff*(1-sigmoid(NSS)), "
+                         "unlabeled D(P, target), D = KLD + (1-CC), float32 (loss_r16.py); --alpha unused")
+parser.add_argument('--gt_w', default=1.0, type=float, help='balanced mode: weight of D(P, GT)')
+parser.add_argument('--t_w', default=1.0, type=float, help='balanced mode: weight of D(P, teacher) on labeled images')
+parser.add_argument('--nss_sig_coeff', default=0.0, type=float, help='balanced mode: weight of 1 - sigmoid(NSS) on labeled images')
+parser.add_argument('--teacher_ckpts', default='', type=str,
+                    help='comma-separated Stage 1 checkpoints (key student): teacher = mean of their maps; overrides --model_salicon_path')
+parser.add_argument('--grad_clip', default=0.0, type=float, help='> 0: clip the gradient norm (after unscaling); 0 = off')
 parser.add_argument('--fix_seed', default=0, type=int, help='1 = seed Python, NumPy and PyTorch with --seed (default 0 = 2025 behavior, unseeded)')
 
 args = parser.parse_args()
@@ -366,7 +375,24 @@ if args.dataset != "salicon":
 #      model_load_state_dict(student , teacher, args.model_salicon_path)
 
 #if using pre-trained ImageNet disable below line
-teacher.load_state_dict(torch.load(args.model_salicon_path)["student"], strict=True)
+if args.teacher_ckpts:
+    import copy
+    class MeanTeacher(nn.Module):
+        """Fixed training-time teacher: mean of the saliency maps of several Stage 1 networks."""
+        def __init__(self, nets):
+            super().__init__()
+            self.nets = nn.ModuleList(nets)
+        def forward(self, x):
+            return torch.stack([n(x) for n in self.nets], 0).mean(0)
+    _nets = []
+    for c in args.teacher_ckpts.split(','):
+        t = copy.deepcopy(teacher)
+        t.load_state_dict(torch.load(c, map_location='cpu')["student"], strict=True)
+        _nets.append(t)
+    teacher = MeanTeacher(_nets)
+    print("teacher = mean of", len(_nets), "Stage 1 networks:", args.teacher_ckpts)
+else:
+    teacher.load_state_dict(torch.load(args.model_salicon_path)["student"], strict=True)
 
 # print("Teacher:")
 # macs, params = get_model_complexity_info(teacher, (3, args.input_size, args.input_size), as_strings=True,
@@ -477,10 +503,16 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
         
         with torch.cuda.amp.autocast():
             pred_map_student = student(img)
+        if args.mode == "kd" and args.loss_mode == 'balanced':
+            import loss_r16
+            final_loss, loss_1, loss_2 = loss_r16.balanced(pred_map_student, gt, pred_map, fixations,
+                                                           args.gt_w, args.t_w, args.nss_sig_coeff)
         with torch.cuda.amp.autocast(enabled=not args.fp32_loss):
-            if args.fp32_loss and args.mode == "kd":
+            if args.fp32_loss and args.mode == "kd" and args.loss_mode == 'legacy':
                 pred_map_student, pred_map = pred_map_student.float(), pred_map.float()
-            if args.mode == "kd":
+            if args.mode == "kd" and args.loss_mode == 'balanced':
+                pass
+            elif args.mode == "kd":
 
                 loss_1=loss_func(pred_map_student, gt, fixations, args)  # use sigmoid here 
                 #loss_2=BCE(pred_map_student / temp, pred_map.detach() / temp) # dont use sigmoid if you remove head
@@ -520,6 +552,9 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             cur_loss += loss_s.item()
         
         if idx % args.batch_size_mul == 0:
+            if args.grad_clip > 0:
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
             ema_update(student)
@@ -570,7 +605,11 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
             if args.mode == "kd":
 
                 # loss_1=loss_func(pred_map_student, gt, fixations, args)  # use sigmoid here 
-                final_loss = loss_func_un(pred_map_student, pred_map, _, args)
+                if args.loss_mode == 'balanced':
+                    import loss_r16
+                    final_loss = loss_r16.dist(pred_map_student, pred_map.detach())
+                else:
+                    final_loss = loss_func_un(pred_map_student, pred_map, _, args)
                 #(args.kldiv_coeff * kldiv(pred_map, pred_map.detach()) )+ (args.cc_coeff * (1-cc(pred_map, pred_map.detach())))
             # else :
             #     loss_s = loss_func(pred_map_student, gt, fixations, args)
@@ -591,6 +630,9 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
         #     cur_loss += loss_s.item()
         
         if idx % args.batch_size_mul == 0:
+            if args.grad_clip > 0:
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
             ema_update(student)
