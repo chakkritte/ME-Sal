@@ -111,6 +111,12 @@ def fix_seed(seed):
 
 AMP_ON = args.amp != 'off'
 AMP_DT = torch.bfloat16 if args.amp == 'bf16' else torch.float16
+if args.amp == 'bf16':  # torch 2.0.1 has no CUDA bf16 bilinear upsample: run it in float32
+    _interp = F.interpolate
+    def _interp_bf16(x, *a, **k):
+        return _interp(x.float(), *a, **k).to(x.dtype) if x.dtype == torch.bfloat16 else _interp(x, *a, **k)
+    F.interpolate = _interp_bf16
+    torch.nn.functional.interpolate = _interp_bf16
 if args.amp == 'off':
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
@@ -573,7 +579,6 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             if args.grad_clip > 0:
                 if DIAG is None:
                     scaler.unscale_(optimizer)
-                scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
@@ -659,7 +664,6 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
             if args.grad_clip > 0:
                 if DIAG is None:
                     scaler.unscale_(optimizer)
-                scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
