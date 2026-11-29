@@ -58,19 +58,20 @@ class Diag:
             return self._bench(ph, k)
         lv = float(loss.detach())
         e = self.ema.get(ph)
-        anom = (not math.isfinite(lv)) or (gn is not None and not math.isfinite(gn))
+        skip = gn is not None and not math.isfinite(gn)  # fp16 GradScaler overflow: step skipped (normal while the scale probes)
+        anom = not math.isfinite(lv)
         if e is not None and k > 50 and math.isfinite(lv) and lv > 3 * e:
             anom = True
         onf, omin, omax, osd = _stats(out)
         tnf, tmin, tmax, tsd = _stats(tgt)
-        anom = anom or onf > 0 or tnf > 0
+        rv, rm, bnf, pm, pnf = _bn(model)
+        anom = anom or onf > 0 or tnf > 0 or bnf > 0 or pnf > 0
         if math.isfinite(lv):
             self.ema[ph] = lv if e is None else 0.98 * e + 0.02 * lv
-        if k % self.n == 0 or anom:
-            rv, rm, bnf, pm, pnf = _bn(model)
+        if k % self.n == 0 or anom or skip:
             print('DIAG%s %s e%d i%d loss %.5f ema %.5f gn %s scale %.0f lr %.2e | out nf %d min %.3g max %.3g minsd %.3g | '
                   'tgt nf %d max %.3g | bn rv %.3g rm %.3g nf %d | par max %.3g nf %d' % (
-                      '-ANOM' if anom else '', ph, epoch, idx, lv, self.ema.get(ph, float('nan')),
+                      '-ANOM' if anom else ('-SKIP' if skip else ''), ph, epoch, idx, lv, self.ema.get(ph, float('nan')),
                       'None' if gn is None else '%.4g' % gn, scaler.get_scale() if scaler.is_enabled() else 1,
                       opt.param_groups[0]['lr'], onf, omin, omax, osd, tnf, tmax, rv, rm, bnf, pm, pnf))
             sys.stdout.flush()
@@ -79,7 +80,7 @@ class Diag:
                         'img': img.detach().cpu(), 'tgt': tgt.detach().float().cpu()}, self.a.model_val_path + '.diag_dump.pt')
             print('DIAG dump saved (snapshot from %s, anomaly at %s)' % (self.snap['where'], self.where))
             self.dumped = True
-        if k % self.n == 0 and not anom:
+        if k % self.n == 0 and not anom and not skip:
             self._snapshot(model, opt, scaler)
 
     def _bench(self, ph, k):
