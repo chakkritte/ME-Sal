@@ -88,6 +88,10 @@ parser.add_argument('--teacher_ckpts', default='', type=str,
 parser.add_argument('--grad_clip', default=0.0, type=float, help='> 0: clip the gradient norm (after unscaling); 0 = off')
 parser.add_argument('--unl_hw', nargs=2, type=int, default=[288, 384],
                     help='unlabeled (MS-COCO) input height and width; default 288 384 (2025); the labeled SALICON input is 384 x 384')
+parser.add_argument('--amp', default='fp16', choices=['fp16', 'bf16', 'off'],
+                    help='autocast precision of forward passes: fp16 (default, 2025, with GradScaler), bf16 (no scaler), off (float32, TF32 matmul)')
+parser.add_argument('--diag', default=0, type=int, help='> 0: print a DIAG line every N optimizer steps and on anomalies; dump state before the first spike')
+parser.add_argument('--bench_steps', default=0, type=int, help='> 0: time this many labeled and unlabeled steps (after 5 warm-up), print, exit')
 parser.add_argument('--fix_seed', default=0, type=int, help='1 = seed Python, NumPy and PyTorch with --seed (default 0 = 2025 behavior, unseeded)')
 
 args = parser.parse_args()
@@ -104,6 +108,14 @@ def fix_seed(seed):
         torch.cuda.manual_seed(seed)
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
+
+AMP_ON = args.amp != 'off'
+AMP_DT = torch.bfloat16 if args.amp == 'bf16' else torch.float16
+if args.amp == 'off':
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+import r16_diag
+DIAG = r16_diag.Diag(args) if (args.diag > 0 or args.bench_steps > 0) else None
 
 #fix_seed(args.seed)
 if args.fix_seed:
@@ -498,18 +510,18 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
 
 
         if args.mode == "kd":
-            with torch.cuda.amp.autocast():
+            with torch.autocast('cuda', enabled=AMP_ON, dtype=AMP_DT):
                 with torch.no_grad():
                     pred_map = teacher(img)
                 #loss = loss_func(pred_map, gt, fixations, args)
         
-        with torch.cuda.amp.autocast():
+        with torch.autocast('cuda', enabled=AMP_ON, dtype=AMP_DT):
             pred_map_student = student(img)
         if args.mode == "kd" and args.loss_mode == 'balanced':
             import loss_r16
             final_loss, loss_1, loss_2 = loss_r16.balanced(pred_map_student, gt, pred_map, fixations,
                                                            args.gt_w, args.t_w, args.nss_sig_coeff)
-        with torch.cuda.amp.autocast(enabled=not args.fp32_loss):
+        with torch.autocast('cuda', enabled=AMP_ON and not args.fp32_loss, dtype=AMP_DT):
             if args.fp32_loss and args.mode == "kd" and args.loss_mode == 'legacy':
                 pred_map_student, pred_map = pred_map_student.float(), pred_map.float()
             if args.mode == "kd" and args.loss_mode == 'balanced':
@@ -554,12 +566,20 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             cur_loss += loss_s.item()
         
         if idx % args.batch_size_mul == 0:
+            _gn = None
+            if DIAG is not None:
+                scaler.unscale_(optimizer)
+                _gn = r16_diag.grad_norm(student)
             if args.grad_clip > 0:
+                if DIAG is None:
+                    scaler.unscale_(optimizer)
                 scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
             ema_update(student)
+            if DIAG is not None:
+                DIAG.step('lab', epoch, idx, final_loss, _gn, scaler, student, optimizer, img, pred_map_student, pred_map)
 
 
         if idx%args.log_interval==(args.log_interval-1):
@@ -592,16 +612,16 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
         optimizer.zero_grad()
 
         if args.mode == "kd":
-            with torch.cuda.amp.autocast():
+            with torch.autocast('cuda', enabled=AMP_ON, dtype=AMP_DT):
                 with torch.no_grad():
                     pred_map = teacher(img)
 
         if ema_model is not None and args.ema_target_w > 0:
-            with torch.no_grad(), torch.cuda.amp.autocast():
+            with torch.no_grad(), torch.autocast('cuda', enabled=AMP_ON, dtype=AMP_DT):
                 pred_map = (1 - args.ema_target_w) * pred_map + args.ema_target_w * ema_model(img)
-        with torch.cuda.amp.autocast():
+        with torch.autocast('cuda', enabled=AMP_ON, dtype=AMP_DT):
             pred_map_student = student(img)
-        with torch.cuda.amp.autocast(enabled=not args.fp32_loss):
+        with torch.autocast('cuda', enabled=AMP_ON and not args.fp32_loss, dtype=AMP_DT):
             if args.fp32_loss:
                 pred_map_student, pred_map = pred_map_student.float(), pred_map.float()
             if args.mode == "kd":
@@ -632,12 +652,20 @@ def train_unlabel(student, optimizer, loader, epoch, device, args, teacher):
         #     cur_loss += loss_s.item()
         
         if idx % args.batch_size_mul == 0:
+            _gn = None
+            if DIAG is not None:
+                scaler.unscale_(optimizer)
+                _gn = r16_diag.grad_norm(student)
             if args.grad_clip > 0:
+                if DIAG is None:
+                    scaler.unscale_(optimizer)
                 scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(student.parameters(), args.grad_clip)
             scaler.step(optimizer)
             scaler.update()
             ema_update(student)
+            if DIAG is not None:
+                DIAG.step('unl', epoch, idx, final_loss, _gn, scaler, student, optimizer, img, pred_map_student, pred_map)
 
 
         if idx%args.log_interval==(args.log_interval-1):
@@ -674,7 +702,7 @@ def save_state_dict(student , teacher, args):
             }
     torch.save(params, args.model_val_path)
 
-scaler = torch.cuda.amp.GradScaler()
+scaler = torch.cuda.amp.GradScaler(enabled=(args.amp == 'fp16'))
 
 ema_model = None
 if args.ema > 0:
@@ -697,6 +725,13 @@ def ema_update(net):
 #     _ = validate(teacher, val_loader, 0, device)
 
 for epoch in range(0, args.no_epochs):
+    if args.bench_steps > 0:
+        for _fn, _ld in ((train, train_loader), (train_unlabel, unlabeled_loader)):
+            try:
+                _fn(student, optimizer, _ld, epoch, device, args, teacher)
+            except r16_diag.PhaseDone:
+                pass
+        sys.exit(0)
     _ = train(student, optimizer , train_loader, epoch, device, args, teacher)
     _ = train_unlabel(student, optimizer , unlabeled_loader, epoch, device, args, teacher)
 
