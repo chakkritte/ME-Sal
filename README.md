@@ -238,7 +238,7 @@ Each student is evaluated on SALICON with `eval_full.py` and on the five zero-sh
 See [ME-Sal-U](#me-sal-u-unlabeled-images).
 
 ### Table IV: SALICON benchmark and latency
-The test-set maps are written at 480 × 640, scaled by their maximum, and stored with 12-bit levels:
+The test-set maps are written at 480 × 640, scaled by their maximum, and stored with 12-bit levels and a floor of one level (`requant_test.py`):
 ```
 python gen_test.py --model eeeac2_mlp --ckpt <ckpt> --key student --bits 16 --out_dir <out16>
 python requant_test.py --src <out16>/maps --bits 12 --out_dir <out12>
@@ -291,7 +291,7 @@ Evaluation on the full SALICON validation split:
 ```
 python eval_ens.py --model eeeac2_mlp --ckpt <ckpt> --key student --dataset salicon --dataset_dir <data> --out_dir <out>
 ```
-SALICON test maps (12-bit levels):
+SALICON test maps (12-bit levels, floor of one level):
 ```
 python gen_test.py --model eeeac2_mlp --ckpt <ckpt> --key student --bits 16 --out_dir <out16>
 python requant_test.py --src <out16>/maps --bits 12 --out_dir <out12>
@@ -332,7 +332,7 @@ With standard gradient accumulation in Stage 1, the students of six Self-PKD tea
 
 ### SALICON benchmark (official test server)
 
-Latency: batch size 1, mean ± standard deviation, at the native input size of each model. ME-Sal and ME-Sal-U are the same network at inference (one latency); their maps use 12-bit levels. See the paper for all compared models; SalNAS-XL and Semi-PKD are better than ME-Sal on six of the seven metrics, all except SIM. ME-Sal-U has a CC of 0.914 against 0.913 for Semi-PKD and a KLD of 0.192 against 0.191, within the rounding of three decimals, and a lower NSS (1.992 against 2.021) and sAUC (0.747 against 0.748).
+Latency: batch size 1, mean ± standard deviation, at the native input size of each model. ME-Sal and ME-Sal-U are the same network at inference (one latency); their maps use 12-bit levels with a floor of one level. See the paper for all compared models; SalNAS-XL and Semi-PKD are better than ME-Sal on six of the seven metrics, all except SIM. ME-Sal-U has a CC of 0.914 against 0.913 for Semi-PKD and a KLD of 0.192 against 0.191, within the rounding of three decimals, and a lower NSS (1.992 against 2.021) and sAUC (0.747 against 0.748).
 
 | **Model**         | **sAUC**↑ | **IG**↑ | **NSS**↑ | **CC**↑ | **AUC**↑ | **SIM**↑ | **KLD**↓ | **Input (H × W)** | **RTX 3090 GPU (ms)** | **Ryzen 5 2600 CPU (ms)** |
 |:------------------|:---------:|:-------:|:--------:|:-------:|:--------:|:--------:|:--------:|:-----------------:|:---------------------:|:-------------------------:|
