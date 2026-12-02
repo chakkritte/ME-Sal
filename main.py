@@ -375,12 +375,16 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
         if args.mode == "kd":
             with torch.cuda.amp.autocast(dtype=AMP_DT):
                 pred_map = teacher(img)
+                if args.amp == 'bf16':
+                    pred_map = pred_map.float()
                 loss = loss_func(pred_map, gt, fixations, args)
                 if args.nss_sig_coeff > 0:
                     loss = loss + args.nss_sig_coeff * (1 - torch.sigmoid(nss(pred_map.float(), fixations.float())))
 
         with torch.cuda.amp.autocast(dtype=AMP_DT):
             pred_map_student = student(img)
+            if args.amp == 'bf16':  # the loss (auc_judd) goes through numpy, which has no bfloat16
+                pred_map_student = pred_map_student.float()
 
             if args.mode == "kd":
                 loss_s = loss_func(pred_map_student, pred_map.detach(), fixations, args)
