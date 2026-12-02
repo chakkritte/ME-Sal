@@ -62,12 +62,6 @@ parser.add_argument('--nss_sig_coeff', default=0.0, type=float,
                          '(real fixations); 0 (default) = off. The legacy --nss adds +NSS; do not use it')
 args = parser.parse_args()
 AMP_DT = torch.bfloat16 if args.amp == 'bf16' else torch.float16
-if args.amp == 'bf16':  # torch 2.0.1 has no CUDA bf16 bilinear upsample: run it in float32 (as vKD-w-semi.py)
-    import torch.nn.functional as _F
-    _interp = _F.interpolate
-    def _interp_bf16(x, *a, **k):
-        return _interp(x.float(), *a, **k).to(x.dtype) if x.dtype == torch.bfloat16 else _interp(x, *a, **k)
-    _F.interpolate = _interp_bf16
 
 ########### to fix the seeds
 def fix_seed(seed):
@@ -448,6 +442,13 @@ def save_state_dict(student , teacher, args):
             }
     torch.save(params, args.model_val_path)
 
+if args.amp == 'bf16':  # torch 2.0.1 has no CUDA bf16 bilinear upsample: run it in float32 (as vKD-w-semi.py);
+    # patched here, after the ptflops count, which keys on the original F.interpolate
+    import torch.nn.functional as _F
+    _interp = _F.interpolate
+    def _interp_bf16(x, *a, **k):
+        return _interp(x.float(), *a, **k).to(x.dtype) if x.dtype == torch.bfloat16 else _interp(x, *a, **k)
+    _F.interpolate = _interp_bf16
 scaler = torch.cuda.amp.GradScaler(enabled=(args.amp == 'fp16'))
 
 for epoch in range(0, args.no_epochs):
