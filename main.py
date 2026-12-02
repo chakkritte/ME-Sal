@@ -159,6 +159,14 @@ elif args.student == "rest":
     student = ResT(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "mbv3_tran":
     student = MobileNetV3_Tran(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "iformers":
+    student = IFormerS_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "iformers_mlp":
+    student = IFormerS_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "mambaoutf":
+    student = MambaOutFemto_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+elif args.student == "mambaoutf_mlp":
+    student = MambaOutFemto_MLP(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "mbv4m":
     student = MobileNetV4M_CNN(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
 elif args.student == "mbv4m_mlp":

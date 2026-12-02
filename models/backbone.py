@@ -2026,3 +2026,63 @@ class StarNetS2_CNN(_TimmFeatures5):
 class StarNetS2_MLP(_TimmFeatures5):
     def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
         super(StarNetS2_MLP, self).__init__('starnet_s2.in1k', Decoder_mlp, "ReLU", load_weight, output_size, readout)
+
+
+class _Timm2025(nn.Module):
+    """Five encoder outputs (1/2 ... 1/32) of a 2025 timm backbone (needs timm >= 1.0.31) for Decoder_cnn or Decoder_mlp.
+    The 1/2 output is the activation after the first stem convolution (forward hook); the 1/4 ... 1/32 outputs are the four
+    stages. MambaOut runs its stages channels-last; its outputs are permuted to NCHW for the decoder."""
+
+    def __init__(self, arch, half_act, nhwc, decoder, act="ReLU", load_weight=1, output_size=(480,640), readout="simple"):
+        super(_Timm2025, self).__init__()
+        self.model = timm.create_model(arch, pretrained=bool(load_weight))
+        for name in ('head', 'head_drop', 'norm', 'global_pool'):
+            if hasattr(self.model, name):
+                delattr(self.model, name)
+        self.nhwc = nhwc
+        self._half = None
+        getattr(self.model.stem, half_act).register_forward_hook(self._grab)
+        with torch.no_grad():
+            chs = [t.shape[1] for t in self._features(torch.zeros(1, 3, 64, 64))]
+        self.head = decoder(channels=[chs[4], chs[3], chs[2], chs[1], chs[0], 16], act=act, output_size=output_size, readout=readout)
+
+    def _grab(self, module, inp, out):
+        self._half = out
+
+    def _nchw(self, t, c_last):
+        return t.permute(0, 3, 1, 2).contiguous() if c_last else t
+
+    def _features(self, x):
+        x = self.model.stem(x)
+        h = self._half  # NCHW for both backbones (checked 2026-12-02)
+        feats = [h]
+        for st in self.model.stages:
+            x = st(x)
+            feats.append(self._nchw(x, self.nhwc))
+        return feats
+
+    def forward(self, x):
+        out1, out2, out3, out4, out5 = self._features(x)
+        return self.head(out1, out2, out3, out4, out5)
+
+
+class IFormerS_CNN(_Timm2025):
+    # iFormer-S (Zheng, ICLR 2025), ImageNet-1k weights
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(IFormerS_CNN, self).__init__('iformer_s.in1k', 'act1', False, Decoder_cnn, "ReLU", load_weight, output_size, readout)
+
+
+class IFormerS_MLP(_Timm2025):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(IFormerS_MLP, self).__init__('iformer_s.in1k', 'act1', False, Decoder_mlp, "ReLU", load_weight, output_size, readout)
+
+
+class MambaOutFemto_CNN(_Timm2025):
+    # MambaOut-Femto (Yu and Wang, CVPR 2025), ImageNet-1k weights
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(MambaOutFemto_CNN, self).__init__('mambaout_femto.in1k', 'act', True, Decoder_cnn, "ReLU", load_weight, output_size, readout)
+
+
+class MambaOutFemto_MLP(_Timm2025):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(MambaOutFemto_MLP, self).__init__('mambaout_femto.in1k', 'act', True, Decoder_mlp, "ReLU", load_weight, output_size, readout)

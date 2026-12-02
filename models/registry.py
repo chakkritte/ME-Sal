@@ -5,6 +5,7 @@ MODELS = {
     'efb4': 'EfficientNetB4_cnn', 'efb4_mlp': 'EfficientNetB4_mlp', 'efb4_tran': 'EfficientNetB4_Tran',
     'dinov2b_mlp': 'DINOv2_B_MLP', 'dinov2l_mlp': 'DINOv2_L_MLP',
     'evitb1': 'EfficientViT_B1_CNN',
+    'iformers': 'IFormerS_CNN', 'iformers_mlp': 'IFormerS_MLP', 'mambaoutf': 'MambaOutFemto_CNN', 'mambaoutf_mlp': 'MambaOutFemto_MLP',
     'mbv4m': 'MobileNetV4M_CNN', 'mbv4m_mlp': 'MobileNetV4M_MLP', 'starnets2': 'StarNetS2_CNN', 'starnets2_mlp': 'StarNetS2_MLP', 'evitb1_mlp': 'EfficientViT_B1_MLP',
     'ghostnet': 'GhostNet_CNN', 'ghostnet_mlp': 'GhostNet_MLP', 'ghostnet_tran': 'GhostNet_Tran',
     'mbv3': 'MobileNetV3_CNN', 'mbv3_mlp': 'MobileNetV3_MLP', 'mbv3_tran': 'MobileNetV3_Tran',
