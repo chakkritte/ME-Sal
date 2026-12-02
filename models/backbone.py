@@ -1973,3 +1973,56 @@ class DINOv2_L_MLP(DINOv2_B_MLP):
         super(DINOv2_L_MLP, self).__init__(num_channels, train_enc, load_weight, output_size, readout,
                                            blocks=(11, 17, 23), patch_grid=28,
                                            arch='vit_large_patch14_reg4_dinov2.lvd142m', dim=1024)
+
+
+class _TimmFeatures5(nn.Module):
+    """Five encoder outputs (1/2, 1/4, 1/8, 1/16, 1/32) of a timm backbone, read by Decoder_cnn or Decoder_mlp.
+    MobileNetV4 gives all five with features_only. StarNet gives four stages from 1/4; its stem output (1/2) is the first."""
+
+    def __init__(self, arch, decoder, act="ReLU", load_weight=1, output_size=(480,640), readout="simple"):
+        super(_TimmFeatures5, self).__init__()
+        self.stem_first = arch.startswith('starnet')
+        if self.stem_first:
+            self.model = timm.create_model(arch, pretrained=bool(load_weight))
+            del self.model.head, self.model.norm
+            chs = [self.model.stem[0].conv.out_channels] + [f['num_chs'] for f in self.model.feature_info]
+        else:
+            self.model = timm.create_model(arch, pretrained=bool(load_weight), features_only=True)
+            chs = list(self.model.feature_info.channels())
+        assert len(chs) == 5, chs
+        self.head = decoder(channels=[chs[4], chs[3], chs[2], chs[1], chs[0], 16], act=act, output_size=output_size, readout=readout)
+
+    def forward(self, x):
+        if self.stem_first:
+            s = self.model.stem(x)
+            feats = [s]
+            x = s
+            for st in self.model.stages:
+                x = st(x)
+                feats.append(x)
+        else:
+            feats = self.model(x)
+        out1, out2, out3, out4, out5 = feats
+        return self.head(out1, out2, out3, out4, out5)
+
+
+class MobileNetV4M_CNN(_TimmFeatures5):
+    # MobileNetV4-Conv-Medium (Qin et al., ECCV 2024), ImageNet-1k weights
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(MobileNetV4M_CNN, self).__init__('mobilenetv4_conv_medium.e500_r256_in1k', Decoder_cnn, "ReLU", load_weight, output_size, readout)
+
+
+class MobileNetV4M_MLP(_TimmFeatures5):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(MobileNetV4M_MLP, self).__init__('mobilenetv4_conv_medium.e500_r256_in1k', Decoder_mlp, "ReLU", load_weight, output_size, readout)
+
+
+class StarNetS2_CNN(_TimmFeatures5):
+    # StarNet-S2 (Ma et al., CVPR 2024), ImageNet-1k weights
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(StarNetS2_CNN, self).__init__('starnet_s2.in1k', Decoder_cnn, "ReLU", load_weight, output_size, readout)
+
+
+class StarNetS2_MLP(_TimmFeatures5):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super(StarNetS2_MLP, self).__init__('starnet_s2.in1k', Decoder_mlp, "ReLU", load_weight, output_size, readout)
