@@ -51,6 +51,8 @@ parser.add_argument('--output_size', default=(480, 640))
 
 parser.add_argument('--mode',default="kd", type=str)
 parser.add_argument('--seed',default=3407, type=int)
+parser.add_argument('--amp', default='fp16', choices=['fp16', 'bf16'],
+                    help='autocast precision: fp16 (default, as in every earlier run, with GradScaler) or bf16 (no scaler)')
 parser.add_argument('--accum_fix',default=0, type=int,
                     help='1: accumulate gradients over batch_size_mul mini-batches. The default (0) keeps the original loop, which '
                          'zeroes the gradients every mini-batch, so only every batch_size_mul-th mini-batch updates the model')
@@ -59,6 +61,13 @@ parser.add_argument('--nss_sig_coeff', default=0.0, type=float,
                     help='R16: weight of the Semi-PKD fixation term 1 - sigmoid(NSS) added to the teacher and student losses '
                          '(real fixations); 0 (default) = off. The legacy --nss adds +NSS; do not use it')
 args = parser.parse_args()
+AMP_DT = torch.bfloat16 if args.amp == 'bf16' else torch.float16
+if args.amp == 'bf16':  # torch 2.0.1 has no CUDA bf16 bilinear upsample: run it in float32 (as vKD-w-semi.py)
+    import torch.nn.functional as _F
+    _interp = _F.interpolate
+    def _interp_bf16(x, *a, **k):
+        return _interp(x.float(), *a, **k).to(x.dtype) if x.dtype == torch.bfloat16 else _interp(x, *a, **k)
+    _F.interpolate = _interp_bf16
 
 ########### to fix the seeds
 def fix_seed(seed):
@@ -370,13 +379,13 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
             optimizer.zero_grad()
 
         if args.mode == "kd":
-            with torch.cuda.amp.autocast():
+            with torch.cuda.amp.autocast(dtype=AMP_DT):
                 pred_map = teacher(img)
                 loss = loss_func(pred_map, gt, fixations, args)
                 if args.nss_sig_coeff > 0:
                     loss = loss + args.nss_sig_coeff * (1 - torch.sigmoid(nss(pred_map.float(), fixations.float())))
 
-        with torch.cuda.amp.autocast():
+        with torch.cuda.amp.autocast(dtype=AMP_DT):
             pred_map_student = student(img)
 
             if args.mode == "kd":
@@ -439,7 +448,7 @@ def save_state_dict(student , teacher, args):
             }
     torch.save(params, args.model_val_path)
 
-scaler = torch.cuda.amp.GradScaler()
+scaler = torch.cuda.amp.GradScaler(enabled=(args.amp == 'fp16'))
 
 for epoch in range(0, args.no_epochs):
     loss = train(student, optimizer , train_loader, epoch, device, args, teacher)
