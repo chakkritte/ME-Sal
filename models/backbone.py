@@ -2086,3 +2086,113 @@ class MambaOutFemto_CNN(_Timm2025):
 class MambaOutFemto_MLP(_Timm2025):
     def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
         super(MambaOutFemto_MLP, self).__init__('mambaout_femto.in1k', 'act', True, Decoder_mlp, "ReLU", load_weight, output_size, readout)
+
+
+class TimmAuto(nn.Module):
+    """Five encoder outputs (1/2 ... 1/32) of any hierarchical timm backbone (features_only) for Decoder_cnn or Decoder_mlp.
+    The 1/4 ... 1/32 outputs are the last feature level at each reduction. The 1/2 output is the 1/2 feature level if timm
+    exposes one; otherwise the output of the last NCHW module at 1/2 resolution found by a probe pass (forward hook); for
+    backbones with no 1/2 tensor at all (patchify stem) it is the 1/4 output upsampled by two (half_mode 'up').
+    The MLP decoder uses only the 1/8, 1/16 and 1/32 outputs."""
+
+    def __init__(self, arch, decoder, act="ReLU", load_weight=1, output_size=(480,640), readout="simple"):
+        super(TimmAuto, self).__init__()
+        self.model = timm.create_model(arch, pretrained=bool(load_weight), features_only=True)
+        red = list(self.model.feature_info.reduction())
+        self.idx = {r: max(i for i, x in enumerate(red) if x == r) for r in (4, 8, 16, 32)}
+        self._half, self.half_mode, self._hook_name = None, 'level', None
+        was = self.model.training
+        self.model.eval()
+        with torch.no_grad():  # channels-last if dims 1-2 are the spatial size of a 64 x 96 probe
+            fs = self.model(torch.zeros(1, 3, 64, 96))
+        self.model.train(was)
+        self.clast = {r: tuple(fs[self.idx[r]].shape[1:3]) == (64 // r, 96 // r) for r in (4, 8, 16, 32)}
+        if 2 in red:
+            self.idx[2] = max(i for i, x in enumerate(red) if x == 2)
+        else:
+            self.half_mode = self._find_half()
+        with torch.no_grad():
+            chs = [t.shape[1] for t in self._features(torch.zeros(1, 3, 64, 96))]
+        self.head = decoder(channels=[chs[4], chs[3], chs[2], chs[1], chs[0], 16], act=act, output_size=output_size, readout=readout)
+
+    def _find_half(self):
+        seen, hooks = [], []
+        for name, m in self.model.named_modules():
+            if name:
+                hooks.append(m.register_forward_hook(lambda mod, i, o, n=name: seen.append((n, o))))
+        was = self.model.training
+        self.model.eval()
+        with torch.no_grad():
+            self.model(torch.zeros(1, 3, 64, 96))
+        self.model.train(was)
+        for h in hooks:
+            h.remove()
+        last = None
+        for n, o in seen:
+            if not (torch.is_tensor(o) and o.dim() == 4):
+                continue
+            if o.shape[2] == 16 and o.shape[3] == 24:  # first NCHW 1/4 tensor ends the search
+                break
+            if o.shape[2] == 32 and o.shape[3] == 48:
+                last = n
+        if last is None:
+            return 'up'
+        self._hook_name = last
+        dict(self.model.named_modules())[last].register_forward_hook(self._grab)
+        return 'hook'
+
+    def _grab(self, module, inp, out):
+        self._half = out
+
+    @staticmethod
+    def _nchw(t, c_last):  # some timm models (MambaOut) return channels-last feature maps
+        return t.permute(0, 3, 1, 2).contiguous() if c_last else t
+
+    def _features(self, x):
+        fs = self.model(x)
+        f4, f8, f16, f32 = (self._nchw(fs[self.idx[r]], self.clast[r]) for r in (4, 8, 16, 32))
+        if self.half_mode == 'level':
+            h = fs[self.idx[2]]
+        elif self.half_mode == 'hook':
+            h = self._half
+        else:
+            h = F.interpolate(f4, scale_factor=2, mode='bilinear', align_corners=False)
+        return [h, f4, f8, f16, f32]
+
+    def forward(self, x):
+        out1, out2, out3, out4, out5 = self._features(x)
+        return self.head(out1, out2, out3, out4, out5)
+
+
+# R18 screen: short name -> timm architecture (pretrained tag). Classes TA_<key>_CNN / TA_<key>_MLP are generated below.
+TIMM_AUTO = {
+    # compact (student candidates)
+    'mnv4s': 'mobilenetv4_conv_small.e2400_r224_in1k', 'mnv4m': 'mobilenetv4_conv_medium.e500_r256_in1k',
+    'mnv4hm': 'mobilenetv4_hybrid_medium.ix_e550_r384_in1k',
+    'stars1': 'starnet_s1.in1k', 'stars2': 'starnet_s2.in1k', 'stars3': 'starnet_s3.in1k', 'stars4': 'starnet_s4.in1k',
+    'repvit09': 'repvit_m0_9.dist_450e_in1k', 'repvit11': 'repvit_m1_1.dist_450e_in1k', 'repvit15': 'repvit_m1_5.dist_450e_in1k',
+    'ghostv3': 'ghostnetv3_100.in1k',
+    'iformert': 'iformer_t.in1k', 'iformers': 'iformer_s.in1k', 'iformerm': 'iformer_m.in1k',
+    'mci0': 'fastvit_mci0.apple_mclip2_dfndr2b', 'mci2': 'fastvit_mci2.apple_mclip2_dfndr2b',
+    'hgv2b0': 'hgnetv2_b0.ssld_stage2_ft_in1k', 'hgv2b1': 'hgnetv2_b1.ssld_stage2_ft_in1k', 'hgv2b2': 'hgnetv2_b2.ssld_stage2_ft_in1k',
+    'mokobe': 'mambaout_kobe.in1k', 'mofemto': 'mambaout_femto.in1k',
+    # large (teacher candidates)
+    'cnxt_dv3': 'convnext_tiny.dinov3_lvd1689m', 'cnxs_dv3': 'convnext_small.dinov3_lvd1689m', 'cnxb_dv3': 'convnext_base.dinov3_lvd1689m',
+    'mosmall': 'mambaout_small.in1k', 'mobase': 'mambaout_base.in1k',
+    'iformerl': 'iformer_l.in1k', 'iformerh': 'iformer_h.in1k',
+    'rdnets': 'rdnet_small.nv_in1k', 'rdnetb': 'rdnet_base.nv_in1k',
+    'hgv2b5': 'hgnetv2_b5.ssld_stage2_ft_in1k', 'hgv2b6': 'hgnetv2_b6.ssld_stage2_ft_in1k',
+    'mnv4hl': 'mobilenetv4_hybrid_large.ix_e600_r384_in1k',
+    'mci3': 'fastvit_mci3.apple_mclip2_dfndr2b', 'mci4': 'fastvit_mci4.apple_mclip2_dfndr2b',
+}
+
+
+def _make_ta(key, arch, dec):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        TimmAuto.__init__(self, arch, Decoder_cnn if dec == 'CNN' else Decoder_mlp, "ReLU", load_weight, output_size, readout)
+    return type('TA_%s_%s' % (key, dec), (TimmAuto,), {'__init__': __init__})
+
+
+for _k, _a in TIMM_AUTO.items():
+    for _d in ('CNN', 'MLP'):
+        globals()['TA_%s_%s' % (_k, _d)] = _make_ta(_k, _a, _d)

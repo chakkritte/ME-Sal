@@ -11,3 +11,9 @@ MODELS = {
     'mbv3': 'MobileNetV3_CNN', 'mbv3_mlp': 'MobileNetV3_MLP', 'mbv3_tran': 'MobileNetV3_Tran',
     'ofa595': 'OFA595_CNN', 'ofa595_mlp': 'OFA595_MLP', 'ofa595_tran': 'OFA595_Tran',
 }
+
+# R18: generic timm backbones (models.backbone.TIMM_AUTO): 'ta_<key>' -> TA_<key>_CNN, 'ta_<key>_mlp' -> TA_<key>_MLP
+from models.backbone import TIMM_AUTO as _TA
+for _k in _TA:
+    MODELS['ta_' + _k] = 'TA_%s_CNN' % _k
+    MODELS['ta_' + _k + '_mlp'] = 'TA_%s_MLP' % _k

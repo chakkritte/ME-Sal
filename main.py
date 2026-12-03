@@ -228,6 +228,15 @@ elif args.teacher == "pnas":
 elif args.teacher == "vgg":
     teacher = VGGModel(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size)
 
+def _timm_auto(name):  # R18: 'ta_<key>' (CNN decoder) or 'ta_<key>_mlp' (MLP decoder), keys in models.backbone.TIMM_AUTO
+    k, dec = (name[3:-4], 'MLP') if name.endswith('_mlp') else (name[3:], 'CNN')
+    return globals()['TA_%s_%s' % (k, dec)](num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+
+if args.student.startswith("ta_"):
+    student = _timm_auto(args.student)
+if args.teacher.startswith("ta_"):
+    teacher = _timm_auto(args.teacher)
+
 torch.multiprocessing.freeze_support()
 
 print(args.dataset)
