@@ -2098,6 +2098,10 @@ class TimmAuto(nn.Module):
     def __init__(self, arch, decoder, act="ReLU", load_weight=1, output_size=(480,640), readout="simple"):
         super(TimmAuto, self).__init__()
         self.model = timm.create_model(arch, pretrained=bool(load_weight), features_only=True)
+        if arch in TIMM_AUTO_UNFUSED:  # torch 2.0.1 SDPA rejects its non-contiguous query on CUDA; math path, same function
+            for m in self.model.modules():
+                if hasattr(m, 'fused_attn'):
+                    m.fused_attn = False
         red = list(self.model.feature_info.reduction())
         self.idx = {r: max(i for i, x in enumerate(red) if x == r) for r in (4, 8, 16, 32)}
         self._half, self.half_mode, self._hook_name = None, 'level', None
@@ -2185,6 +2189,9 @@ TIMM_AUTO = {
     'mnv4hl': 'mobilenetv4_hybrid_large.ix_e600_r384_in1k',
     'mci3': 'fastvit_mci3.apple_mclip2_dfndr2b', 'mci4': 'fastvit_mci4.apple_mclip2_dfndr2b',
 }
+
+
+TIMM_AUTO_UNFUSED = {'iformer_t.in1k'}
 
 
 def _make_ta(key, arch, dec):
