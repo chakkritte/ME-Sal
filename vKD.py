@@ -57,6 +57,8 @@ parser.add_argument('--output_size', default=(480, 640))
 
 parser.add_argument('--mode',default="kd", type=str)
 parser.add_argument('--seed',default=3407, type=int)
+parser.add_argument('--amp', default='fp16', choices=['fp16', 'bf16'],
+                    help='autocast precision: fp16 (default, with GradScaler) or bf16 (no scaler; implies --fp32_loss 1)')
 parser.add_argument('--alpha',default=0.9, type=float, help='weight of the soft (teacher) loss; KD.py fixes 0.8')
 parser.add_argument('--nss_sig_coeff', default=0.0, type=float,
                     help='weight of the fixation term 1 - sigmoid(NSS) of Semi-PKD, added to the total loss outside the alpha mix; '
@@ -77,6 +79,9 @@ parser.add_argument('--grad_clip', default=0.0, type=float, help='> 0: clip the 
 parser.add_argument('--holdout_ids', default='', type=str,
                     help='file of SALICON train ids: train without them and validate/select on them (val split unused)')
 args = parser.parse_args()
+AMP_DT = torch.bfloat16 if args.amp == 'bf16' else torch.float16
+if args.amp == 'bf16':  # the loss (auc_judd) goes through numpy, which has no bfloat16
+    args.fp32_loss = 1
 
 ########### to fix the seeds
 def fix_seed(seed):
@@ -197,6 +202,15 @@ elif args.teacher == "pnas":
     teacher = PNASModel(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size)
 elif args.teacher == "vgg":
     teacher = VGGModel(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size)
+
+def _timm_auto(name):  # R18: 'ta_<key>' (CNN decoder) or 'ta_<key>_mlp' (MLP decoder), keys in models.backbone.TIMM_AUTO
+    k, dec = (name[3:-4], 'MLP') if name.endswith('_mlp') else (name[3:], 'CNN')
+    return globals()['TA_%s_%s' % (k, dec)](num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+
+if args.student.startswith("ta_"):
+    student = _timm_auto(args.student)
+if args.teacher.startswith("ta_"):
+    teacher = _timm_auto(args.teacher)
 
 torch.multiprocessing.freeze_support()
 
@@ -379,12 +393,12 @@ def train(student, optimizer, loader, epoch, device, args, teacher):
 
 
         if args.mode == "kd":
-            with torch.cuda.amp.autocast():
+            with torch.cuda.amp.autocast(dtype=AMP_DT):
                 with torch.no_grad():
                     pred_map = teacher(img)
                 #loss = loss_func(pred_map, gt, fixations, args)
         
-        with torch.cuda.amp.autocast():
+        with torch.cuda.amp.autocast(dtype=AMP_DT):
             pred_map_student = student(img)
         if args.mode == "kd" and args.loss_mode == 'balanced':
             import loss_r16
@@ -479,7 +493,14 @@ def save_state_dict(student , teacher, args):
             }
     torch.save(params, args.model_val_path)
 
-scaler = torch.cuda.amp.GradScaler()
+if args.amp == 'bf16':  # torch 2.0.1 has no CUDA bf16 bilinear upsample: run it in float32 (as main.py);
+    # patched here, after the ptflops count, which keys on the original F.interpolate
+    import torch.nn.functional as _F
+    _interp = _F.interpolate
+    def _interp_bf16(x, *a, **k):
+        return _interp(x.float(), *a, **k).to(x.dtype) if x.dtype == torch.bfloat16 else _interp(x, *a, **k)
+    _F.interpolate = _interp_bf16
+scaler = torch.cuda.amp.GradScaler(enabled=(args.amp == 'fp16'))
 
 # with torch.no_grad():
 #     _ = validate(teacher, val_loader, 0, device)
