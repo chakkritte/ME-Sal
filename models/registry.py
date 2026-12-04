@@ -3,6 +3,7 @@ MODELS = {
     'eeeac2': 'EEEAC2_CNN', 'eeeac2_cnn3': 'EEEAC2_CNN3', 'eeeac2_cnn3dw': 'EEEAC2_CNN3DW', 'eeeac2_cnn3lr': 'EEEAC2_CNN3LR', 'eeeac2_mlpdw': 'EEEAC2_MLPDW', 'eeeac2_mlp': 'EEEAC2_MLP', 'eeeac2_tran': 'EEEAC2_Tran',
     'efb0': 'EfficientNet_cnn', 'efb0_mlp': 'EfficientNet_mlp',
     'efb4': 'EfficientNetB4_cnn', 'efb4_mlp': 'EfficientNetB4_mlp', 'efb4_tran': 'EfficientNetB4_Tran',
+    'efb4ns': 'EfficientNetB4NS_cnn', 'efb4ns_mlp': 'EfficientNetB4NS_mlp',
     'dinov2b_mlp': 'DINOv2_B_MLP', 'dinov2l_mlp': 'DINOv2_L_MLP',
     'evitb1': 'EfficientViT_B1_CNN',
     'iformers': 'IFormerS_CNN', 'iformers_mlp': 'IFormerS_MLP', 'mambaoutf': 'MambaOutFemto_CNN', 'mambaoutf_mlp': 'MambaOutFemto_MLP',

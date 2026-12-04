@@ -1206,11 +1206,11 @@ class EfficientNet_mlp(nn.Module):
 
 class EfficientNetB4_cnn(nn.Module):
 
-    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple", weights='tf_efficientnet_b4.aa_in1k'):
         super(EfficientNetB4_cnn, self).__init__()
 
         #self.model = timm.create_model('tf_efficientnet_b4', pretrained=True)
-        self.model = timm.create_model('tf_efficientnet_b4.aa_in1k', pretrained=True)
+        self.model = timm.create_model(weights, pretrained=True)
 
 
         del self.model.global_pool
@@ -1240,11 +1240,11 @@ class EfficientNetB4_cnn(nn.Module):
 
 class EfficientNetB4_mlp(nn.Module):
 
-    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple", weights='tf_efficientnet_b4.aa_in1k'):
         super(EfficientNetB4_mlp, self).__init__()
 
         #self.model = timm.create_model('tf_efficientnet_b4', pretrained=True)
-        self.model = timm.create_model('tf_efficientnet_b4.aa_in1k', pretrained=True) 
+        self.model = timm.create_model(weights, pretrained=True) 
 
         del self.model.global_pool
         del self.model.classifier
@@ -2203,3 +2203,13 @@ def _make_ta(key, arch, dec):
 for _k, _a in TIMM_AUTO.items():
     for _d in ('CNN', 'MLP'):
         globals()['TA_%s_%s' % (_k, _d)] = _make_ta(_k, _a, _d)
+
+
+# R18 Addendum D: the same EfficientNet-B4 networks initialized from Noisy Student (JFT-300M) weights instead of aa_in1k
+class EfficientNetB4NS_cnn(EfficientNetB4_cnn):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super().__init__(num_channels, train_enc, load_weight, output_size, readout, weights='tf_efficientnet_b4.ns_jft_in1k')
+
+class EfficientNetB4NS_mlp(EfficientNetB4_mlp):
+    def __init__(self, num_channels=3, train_enc=False, load_weight=1, output_size=(480,640), readout="simple"):
+        super().__init__(num_channels, train_enc, load_weight, output_size, readout, weights='tf_efficientnet_b4.ns_jft_in1k')
