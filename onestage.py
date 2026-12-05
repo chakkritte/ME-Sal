@@ -57,7 +57,10 @@ parser.add_argument('--accum_fix',default=0, type=int,
 
 parser.add_argument('--alpha1',default=0.5, type=float,
                     help='weight of the soft (teacher) loss of the compact student1; 0.5 reproduces the R1 single arm')
+parser.add_argument('--amp', default='fp16', choices=['fp16', 'bf16'],
+                    help='autocast dtype; bf16: no GradScaler, float32 losses (as main.py and vKD.py)')
 args = parser.parse_args()
+AMP_DT = torch.bfloat16 if args.amp == 'bf16' else torch.float16
 
 ########### to fix the seeds
 def fix_seed(seed):
@@ -216,6 +219,17 @@ elif args.teacher == "pnas":
     teacher = PNASModel(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size)
 elif args.teacher == "vgg":
     teacher = VGGModel(num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size)
+
+def _timm_auto(name):  # R18: 'ta_<key>' (CNN decoder) or 'ta_<key>_mlp' (MLP decoder), keys in models.backbone.TIMM_AUTO
+    k, dec = (name[3:-4], 'MLP') if name.endswith('_mlp') else (name[3:], 'CNN')
+    return globals()['TA_%s_%s' % (k, dec)](num_channels=3, train_enc=True, load_weight=1, output_size=args.output_size, readout=args.readout)
+
+if args.teacher.startswith("ta_"):
+    teacher = _timm_auto(args.teacher)
+if args.student.startswith("ta_"):
+    student = _timm_auto(args.student)
+if args.student1.startswith("ta_"):
+    student1 = _timm_auto(args.student1)
 
 torch.multiprocessing.freeze_support()
 
@@ -394,12 +408,16 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
             optimizer.zero_grad()
 
         if args.mode == "kd":
-            with torch.cuda.amp.autocast():
+            with torch.cuda.amp.autocast(dtype=AMP_DT):
                 pred_map = teacher(img)
+                if args.amp == 'bf16':
+                    pred_map = pred_map.float()
                 loss = loss_func(pred_map, gt, fixations, args)
 
-        with torch.cuda.amp.autocast():
+        with torch.cuda.amp.autocast(dtype=AMP_DT):
             pred_map_student = student(img)
+            if args.amp == 'bf16':
+                pred_map_student = pred_map_student.float()
             if args.mode == "kd":
                 loss_s = loss_func(pred_map_student, pred_map.detach(), fixations, args)
                 final_loss = ((1-alpha)*loss) + (alpha*loss_s)
@@ -432,12 +450,16 @@ def train(student,student1, optimizer,optimizer1, loader, epoch, device, args, t
             optimizer1.zero_grad()
         
         if args.mode == "kd":
-            with torch.cuda.amp.autocast():
+            with torch.cuda.amp.autocast(dtype=AMP_DT):
                 with torch.no_grad():
                     pred_s = student(img)
+                    if args.amp == 'bf16':
+                        pred_s = pred_s.float()
         
-        with torch.cuda.amp.autocast():
+        with torch.cuda.amp.autocast(dtype=AMP_DT):
             pred_s1 = student1(img)
+            if args.amp == 'bf16':
+                pred_s1 = pred_s1.float()
             if args.mode == "kd":
 
                 loss_1=loss_func(pred_s1, gt, fixations, args)  # use sigmoid here 
@@ -508,10 +530,16 @@ def save_state_dict(student,student1,teacher, args):
             }
     torch.save(params, args.model_val_path)
 
-scaler = torch.cuda.amp.GradScaler()
+if args.amp == 'bf16':  # torch 2.0.1 has no CUDA bf16 bilinear upsample: run it in float32 (as main.py)
+    import torch.nn.functional as _F
+    _interp = _F.interpolate
+    def _interp_bf16(x, *a, **k):
+        return _interp(x.float(), *a, **k).to(x.dtype) if x.dtype == torch.bfloat16 else _interp(x, *a, **k)
+    _F.interpolate = _interp_bf16
+scaler = torch.cuda.amp.GradScaler(enabled=(args.amp == 'fp16'))
 # with accum_fix, student1 gets its own scaler: a scale update after the first optimizer step would otherwise
 # rescale only part of the student1 gradients accumulated since its last step
-scaler1 = torch.cuda.amp.GradScaler() if args.accum_fix else scaler
+scaler1 = torch.cuda.amp.GradScaler(enabled=(args.amp == 'fp16')) if args.accum_fix else scaler
 
 for epoch in range(0, args.no_epochs):
     loss = train(student,student1,optimizer,optimizer1,train_loader, epoch, device, args, teacher)
