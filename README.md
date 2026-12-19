@@ -2,67 +2,50 @@
 
 Code for **"ME-Sal: Efficient Saliency Prediction with an MLP Decoder and Two-Stage Distillation"** (paper under review).
 
-ME-Sal (MLP-decoder Efficient Saliency prediction) combines a multi-layer perceptron (MLP) decoder on an EEEA-Net-C2 encoder with two-stage distillation. In Stage 1, self-pseudoknowledge distillation (Self-PKD) trains an EfficientNet-B4 MLP-decoder network jointly with an EfficientNet-B4 CNN-decoder teacher. In Stage 2, this network becomes a fixed knowledge distillation (KD) teacher for the compact model. With EEEA-Net-C2, the MLP decoder reduces computation, parameters, and CPU latency by 1.70, 1.24, and 2.03 times against a CNN decoder, mainly by decoding at 1/8 resolution. Over three runs under one student training protocol, ME-Sal reaches a CC of 0.9077 ± 0.0003, against 0.8980 ± 0.0007 for KD from an earlier teacher. ME-Sal-U adds unlabeled MS-COCO images and a fixed four-teacher ensemble; it is within 0.001 of Semi-PKD on the SALICON test server (CC 0.914 against 0.913, KLD 0.192 against 0.191), with a lower NSS. At inference, ME-Sal-U is the same network as ME-Sal (3.68 M parameters, 1.05 GMac).
+Convolutional saliency models are slow on the CPUs of multimedia devices. ME-Sal (MLP-decoder Efficient Saliency prediction) pairs a multi-layer perceptron (MLP) decoder with an HGNetV2-B2 encoder and trains it by two-stage distillation from a DINOv3 ConvNeXt-T. In Stage 1, self-pseudoknowledge distillation (Self-PKD) trains a ConvNeXt-T MLP-decoder network under a ConvNeXt-T convolutional-decoder teacher; in Stage 2, this network is a fixed knowledge distillation (KD) teacher. On eleven backbones, a full-resolution convolutional decoder takes 1.38 to 2.60 times the MLP decoder's CPU latency. ME-Sal reaches a SALICON validation correlation coefficient (CC) of 0.9145, above no distillation (0.9059) and KD (0.9071) and, with the sparse-update Stage 1, slightly above pseudoknowledge distillation (PKD) and single-stage distillation. Without fine-tuning on five other eye-tracking datasets, it has a higher raw CC than no distillation, KD, and PKD. In saliency-guided cropping, its window keeps 0.788 of the human fixations at 25% of the image area, against 0.714 for a centered window. Without unlabeled images, it is close to Semi-PKD in validation (0.9142) and test (0.913) CC at 59.7 against 44.5 ms CPU latency (smaller Semi-PKD input); with them, ME-Sal-U reaches a test CC of 0.918.
 
 <p align="center"><img src="assets/workflow.png" width="90%" alt="ME-Sal training"></p>
 
-*Two-stage training. Stage 1 (Self-PKD) trains an EfficientNet-B4 CNN-decoder teacher and an EfficientNet-B4 MLP-decoder student jointly. In Stage 2 (KD), the Stage 1 student is a fixed teacher for the EEEA-Net-C2 student (ME-Sal).*
+*Training of ME-Sal. Stage 1 (Self-PKD) jointly trains a CNN teacher (ConvNeXt-T, CNN decoder) and the Self-PKD teacher (ConvNeXt-T, MLP decoder), both from DINOv3 weights. In Stage 2 (KD), the fixed Self-PKD teacher teaches the HGNetV2-B2 student (ME-Sal).*
 
 <p align="center"><img src="assets/mlp_decoder.png" width="90%" alt="MLP decoder"></p>
 
-*MLP decoder. The 1/8, 1/16, and 1/32 features are projected to 128 channels by per-pixel linear layers, upsampled to 1/8, concatenated, fused and predicted by two point-wise (1×1) layers, and upsampled to H × W. A fixed Gaussian blur smooths the output at inference.*
+*MLP decoder with the HGNetV2-B2 encoder. The 1/8, 1/16, and 1/32 features are projected to 128 channels by per-pixel linear layers, upsampled to 1/8, concatenated, and fused and predicted by two point-wise (1 × 1) layers; a fixed Gaussian blur smooths the output at inference.*
 
 ## Results
 
-**Decoder cost with EEEA-Net-C2** (384 × 384, batch 1; RTX 3090 GPU and Ryzen 5 2600 CPU; CC on SALICON validation, one run, seed 3408). Across five backbones, a CNN decoder gives 1.95–2.39 times the CPU latency of the MLP decoder. Decoder controls trace the CPU saving mainly to decoding at 1/8 of the input resolution.
+**CNN and MLP decoders on HGNetV2-B2** (SALICON validation, one run per model; latency per image at 384 × 384, batch size 1, RTX 3090 GPU and Ryzen 5 2600 CPU with 6 threads). The MLP model is the ME-Sal network trained without distillation. See the paper for all eleven backbones.
 
-| Decoder | Params (M) | GMac | GPU latency (ms) | CPU latency (ms) | CPU energy (J) | CC↑ |
-|:--------|-----------:|-----:|-----------------:|-----------------:|---------------:|-------:|
-| CNN     | 4.57       | 1.79 | 10.77            | 83.88            | 4.53           | 0.8986 |
-| MLP     | 3.68       | 1.05 | 9.67             | 41.25            | 2.28           | 0.8987 |
+| Decoder | Params (M) | GMac  | GPU latency (ms) | CPU latency (ms) | CC↑    | KLD↓   | NSS↑   | SIM↑   | AUC↑   |
+|:--------|-----------:|------:|-----------------:|-----------------:|-------:|-------:|-------:|-------:|-------:|
+| CNN     | 22.67      | 10.57 | 9.21             | 155.01           | 0.9073 | 0.1923 | 1.9436 | 0.7984 | 0.8712 |
+| MLP     | 6.42       | 3.69  | 7.82             | 59.73            | 0.9062 | 0.1934 | 1.9411 | 0.7972 | 0.8713 |
 
-**Controlled comparison on SALICON validation** (EfficientNet-B4 teacher, EEEA-Net-C2 MLP student; mean ± standard deviation over seeds 3408–3410, per image on all 5,000 validation images). Time is the student training time per run on one RTX 3090 GPU; it excludes the fixed teachers of KD and ME-Sal (one Stage 1 run of about 133 min for ME-Sal).
+**Controlled comparison on SALICON validation** (ConvNeXt-T teacher, HGNetV2-B2 student; mean ± standard deviation over three runs, seeds 3408 to 3410). ME-Sal: three students of one teacher. Time: student training per run on one RTX 3090 GPU, without the fixed teachers (one Self-PKD Stage 1 run takes 124 min).
 
-| Method                        | CC↑             | KLD↓            | NSS↑            | SIM↑            | AUC↑            | Time (min) |
-|:------------------------------|:---------------:|:---------------:|:---------------:|:---------------:|:---------------:|-----------:|
-| No distillation               | 0.8980 ± 0.0011 | 0.2060 ± 0.0012 | 1.9164 ± 0.0050 | 0.7894 ± 0.0011 | 0.8697 ± 0.0002 | 37         |
-| KD                            | 0.8980 ± 0.0007 | 0.2124 ± 0.0026 | 1.9226 ± 0.0035 | 0.7908 ± 0.0009 | 0.8692 ± 0.0001 | 51         |
-| KD (protocol-matched teacher) | 0.9025 ± 0.0008 | 0.2040 ± 0.0025 | 1.9273 ± 0.0037 | 0.7963 ± 0.0007 | 0.8702 ± 0.0002 | 51         |
-| PKD                           | 0.9040 ± 0.0013 | 0.1993 ± 0.0010 | 1.9298 ± 0.0032 | 0.7970 ± 0.0018 | 0.8707 ± 0.0003 | 79         |
-| Single-stage distillation     | 0.9019 ± 0.0003 | 0.2010 ± 0.0026 | 1.9349 ± 0.0030 | 0.7949 ± 0.0006 | 0.8704 ± 0.0002 | 184        |
-| ME-Sal                        | 0.9077 ± 0.0003 | 0.1898 ± 0.0002 | 1.9394 ± 0.0016 | 0.8003 ± 0.0004 | 0.8714 ± 0.0001 | 52         |
+| Method                    | CC↑             | KLD↓            | NSS↑            | SIM↑            | AUC↑            | Time (min) |
+|:--------------------------|:---------------:|:---------------:|:---------------:|:---------------:|:---------------:|-----------:|
+| No distillation           | 0.9059 ± 0.0003 | 0.1965 ± 0.0014 | 1.9454 ± 0.0020 | 0.7978 ± 0.0003 | 0.8711 ± 0.0001 | 37         |
+| KD                        | 0.9071 ± 0.0002 | 0.1986 ± 0.0013 | 1.9429 ± 0.0017 | 0.8004 ± 0.0005 | 0.8709 ± 0.0001 | 53         |
+| PKD                       | 0.9120 ± 0.0006 | 0.1844 ± 0.0013 | 1.9563 ± 0.0029 | 0.8044 ± 0.0008 | 0.8724 ± 0.0001 | 78         |
+| Single-stage distillation | 0.9130 ± 0.0001 | 0.1820 ± 0.0011 | 1.9570 ± 0.0005 | 0.8053 ± 0.0008 | 0.8726 ± 0.0000 | 178        |
+| **ME-Sal**                | **0.9145 ± 0.0001** | **0.1784 ± 0.0001** | **1.9574 ± 0.0003** | **0.8067 ± 0.0001** | **0.8728 ± 0.0000** | 53 |
 
-With the Stage 2 teacher as the experimental unit, students of three Self-PKD teachers exceed those of three teachers trained alone by 0.0050 CC (95% CI 0.0039 to 0.0061). This transfer is shown for Stage 1 teachers of the original sparse-update schedule (see [Stage 1](#stage-1-self-pkd)); with standard gradient accumulation, Self-PKD still improves the Stage 2 teacher, but the student gain is not Holm-significant.
+**SALICON test set** (official server; latency at the native input size of each model, batch size 1, mean ± standard deviation). ME-Sal-U is the same network as ME-Sal trained with unlabeled images, so it has the same latency. † Trained with additional (unlabeled) images. See the paper for all compared models.
 
-**ME-Sal-U on SALICON validation** (mean ± standard deviation over seeds 3414–3416). The control uses one teacher and unlabeled images at 288 × 384. Semi-PKD is its published checkpoint evaluated with the same code.
-
-| Metric | Control         | ME-Sal-U        | Semi-PKD |
-|:-------|:---------------:|:---------------:|:--------:|
-| CC↑    | 0.9122 ± 0.0001 | 0.9151 ± 0.0001 | 0.9142   |
-| KLD↓   | 0.1822 ± 0.0003 | 0.1760 ± 0.0002 | 0.1767   |
-| NSS↑   | 1.9533 ± 0.0001 | 1.9567 ± 0.0008 | 1.9826   |
-| SIM↑   | 0.8041 ± 0.0001 | 0.8070 ± 0.0002 | 0.8054   |
-| AUC↑   | 0.8723 ± 0.0000 | 0.8729 ± 0.0000 | 0.8735   |
-
-**SALICON test set** (official server; latency at the native input size, batch 1). ME-Sal and ME-Sal-U are the same network at inference (one latency). Their maps use 12-bit levels with a floor of one level, which affects IG and KLD; with 8-bit levels, the IG of ME-Sal is 0.853 and its KLD 0.269. ME-Sal-U is within 0.001 of Semi-PKD on CC and KLD, with a lower NSS and sAUC. See the paper for all compared models.
-
-| Model    | Params (M) | sAUC↑ | IG↑   | NSS↑  | CC↑   | AUC↑  | SIM↑  | KLD↓  | Input (H × W) | GPU (ms)   | CPU (ms)   |
-|:---------|-----------:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-------------:|:----------:|:----------:|
-| Semi-PKD | 4.5        | 0.748 | 0.913 | 2.021 | 0.913 | 0.870 | 0.799 | 0.191 | 288 × 384     | 10.1 ± 0.5 | 44.5 ± 2.7 |
-| ME-Sal   | 3.7        | 0.745 | 0.902 | 1.978 | 0.906 | 0.868 | 0.801 | 0.208 | 384 × 384     | 9.7 ± 0.4  | 41.3 ± 3.2 |
-| ME-Sal-U | 3.7        | 0.747 | 0.923 | 1.992 | 0.914 | 0.870 | 0.809 | 0.192 | 384 × 384     | 9.7 ± 0.4  | 41.3 ± 3.2 |
+| Model      | Params (M) | sAUC↑ | IG↑   | NSS↑  | CC↑   | AUC↑  | SIM↑  | KLD↓  | Input (H × W) | GPU (ms)   | CPU (ms)   |
+|:-----------|-----------:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-------------:|:----------:|:----------:|
+| Semi-PKD † | 4.5        | 0.748 | 0.913 | 2.021 | 0.913 | 0.870 | 0.799 | 0.191 | 288 × 384     | 10.1 ± 0.5 | 44.5 ± 2.7 |
+| ME-Sal     | 6.4        | 0.746 | 0.918 | 1.991 | 0.913 | 0.869 | 0.808 | 0.196 | 384 × 384     | 7.8 ± 0.1  | 59.7 ± 2.4 |
+| ME-Sal-U † | 6.4        | 0.748 | 0.933 | 1.998 | 0.918 | 0.871 | 0.813 | 0.184 | 384 × 384     | 7.8 ± 0.1  | 59.7 ± 2.4 |
 
 <p align="center"><img src="assets/latency_cc.png" width="60%" alt="CC against CPU latency"></p>
 
-*CC on the SALICON test set against CPU latency (Ryzen 5 2600, batch 1, native input size of each model). ME-Sal-U (CC 0.914) has the latency of ME-Sal and is not plotted.*
-
-<p align="center"><img src="assets/qualitative.jpg" width="95%" alt="Qualitative examples"></p>
-
-*Two selected SALICON validation images. GT is the ground truth; Teacher is the EfficientNet-B4 Stage 2 teacher; CNN and MLP are EEEA-Net-C2 with a CNN or an MLP decoder, trained without distillation.*
+*CC on the SALICON test set against CPU latency (Ryzen 5 2600, batch 1, native input size of each model). † Trained with additional images.*
 
 ## Installation
 
-The paper runs (controlled comparison, ME-Sal-U, evaluation, latency) used Python 3.11.11, CUDA 11.8, PyTorch 2.0.1, and TorchVision 0.15.2:
+The paper runs used Python 3.11.11, CUDA 11.8, PyTorch 2.0.1, TorchVision 0.15.2, timm 1.0.31, and NumPy 1.26.4:
 
 ```
 git clone https://github.com/chakkritte/ME-Sal/
@@ -71,89 +54,139 @@ conda create -n mesal python=3.11
 conda activate mesal
 pip install torch==2.0.1 torchvision==0.15.2 --index-url https://download.pytorch.org/whl/cu118
 pip install -r requirements-pt2.txt --no-cache-dir
+pip install timm==1.0.31
 ```
 
-The earlier PyTorch 1.10.2 environment (Python 3.6.13) uses `requirements.txt`.
+The HGNetV2-B2 (`hgnetv2_b2.ssld_stage2_ft_in1k`) and DINOv3 ConvNeXt-T (`convnext_tiny.dinov3_lvd1689m`) weights are downloaded by timm from the Hugging Face Hub on first use. These pretrained weights are subject to their own licenses.
 
-Datasets go in `data/` (the default `--dataset_dir`). SALICON is used for training; MIT1003, CAT2000, OSIE, PASCAL-S, and DUT-OMRON for zero-shot evaluation. Each dataset has the same layout:
+### Models
+
+Models are named by registry keys (`models/registry.py`, `TIMM_AUTO` in `models/backbone.py`): `ta_<key>` has the CNN decoder and `ta_<key>_mlp` the MLP decoder.
+
+| Key               | Network                                              |
+|:------------------|:-----------------------------------------------------|
+| `ta_hgv2b2_mlp`   | HGNetV2-B2 with the MLP decoder (ME-Sal, ME-Sal-U)   |
+| `ta_hgv2b2`       | HGNetV2-B2 with the CNN decoder                      |
+| `ta_cnxt_dv3_mlp` | DINOv3 ConvNeXt-T with the MLP decoder (Stage 2 teacher) |
+| `ta_cnxt_dv3`     | DINOv3 ConvNeXt-T with the CNN decoder (Stage 1 CNN teacher) |
+
+### Data
+
+`DATA_DIR` holds the datasets (the path passed to `--dataset_dir` must end with `/`). SALICON is used for training and validation; MIT1003, CAT2000, OSIE, PASCAL-S, and DUT-OMRON only for zero-shot evaluation. ME-Sal-U also uses the MS-COCO `unlabeled2017` images in `COCO_DIR`.
 
 ```
-data/
-  salicon/   fixations/  saliency/  stimuli/
-  mit1003/   cat2000/  osie/  pascals/  dutomron/   (same three folders)
+DATA_DIR/
+  salicon/    stimuli/{train,val,test}/*.jpg   saliency/{train,val}/*.png   fixations/{train,val}/*.mat
+  mit1003/    stimuli/*.jpeg   saliency/*_fixMap.jpg   fixations/*_fixPts.jpg
+  cat2000/    stimuli/<category>/*.jpg   saliency/<category>/*.jpg   fixations/<category>/*.mat
+  osie/  pascals/  dutomron/    stimuli/*.jpg   saliency/*.png   fixations/*.png
+COCO_DIR/
+  unlabeled2017/*.jpg
 ```
 
-Model names: `<backbone>` for the CNN decoder and `<backbone>_mlp` for the MLP decoder, with `<backbone>` in `efb4` (EfficientNet-B4), `eeeac2` (EEEA-Net-C2), `ofa595`, `mbv3`, and `ghostnet`. Checkpoints are not included in this repository.
+## Pretrained checkpoints
+
+The ME-Sal, ME-Sal-U, and Stage 2 teacher checkpoints will be released. Every checkpoint stores the network under the key `student` (`student1` for single-stage distillation).
 
 ## Training
 
-Stage 1 and Stage 2 use Adam with a cosine schedule, 25 epochs, and the default `--learning_rate` (every student trains at 0.001). `S` is a seed and `<...>` a path to fill in.
+All runs use Adam (AdamW for ME-Sal-U), a cosine schedule, 25 epochs, and bfloat16 autocast (`--amp bf16`). `--learning_rate` is the teacher rate; the student is trained at 10 times this rate, so `--learning_rate 1e-5` gives 0.00001 for a jointly trained teacher and 0.0001 for every student.
 
 ### Stage 1: Self-PKD
 
-EfficientNet-B4 CNN-decoder teacher and EfficientNet-B4 MLP-decoder student, 16-image mini-batches and four accumulation steps:
+ConvNeXt-T CNN-decoder teacher and ConvNeXt-T MLP-decoder student, both from DINOv3 weights, with 16-image mini-batches and four accumulation steps (124 min on one RTX 3090 GPU):
 
 ```
-python main.py --teacher efb4 --student efb4_mlp --no_epochs 25 --batch_size 16 --batch_size_mul 4 --seed S --model_val_path <stage1_ckpt>
+python main.py --teacher ta_cnxt_dv3 --student ta_cnxt_dv3_mlp --no_epochs 25 --batch_size 16 --batch_size_mul 4 --accum_fix 0 \
+    --amp bf16 --learning_rate 1e-5 --seed 3407 --dataset salicon --dataset_dir DATA_DIR/ --model_val_path ckpts/stage1_s3407.pt
 ```
 
-With the default `--accum_fix 0`, the script zeroes the gradients at every mini-batch and updates on every fourth one, so only a quarter of the mini-batches is used. The paper calls this the sparse-update schedule; the Stage 2 teacher of ME-Sal and the three-seed Stage 1 study use it. `--accum_fix 1` gives standard gradient accumulation. The same network trained alone uses `--mode nokd --student efb4_mlp`.
+With `--accum_fix 0`, the script zeroes the gradients at every mini-batch and updates on every fourth one, so only a quarter of the mini-batches is used (the sparse-update schedule of the paper). `--accum_fix 1` gives standard gradient accumulation. The MLP-decoder network (key `student`) is the Stage 2 teacher.
 
 ### Stage 2: ME-Sal
 
-The key `student` of the Stage 1 checkpoint is the fixed teacher; W<sub>ts</sub> = 0.9 (`--alpha`):
+The Stage 2 teacher is fixed; W<sub>ts</sub> = 0.9 (`--alpha`). One run takes 53 min:
 
 ```
-python vKD.py --teacher efb4_mlp --student eeeac2_mlp --model_salicon_path <stage1_ckpt> --alpha 0.9 --batch_size 64 --no_epochs 25 --seed S --model_val_path <ckpt>
+python vKD.py --teacher ta_cnxt_dv3_mlp --student ta_hgv2b2_mlp --model_salicon_path ckpts/stage1_s3407.pt --alpha 0.9 --batch_size 64 \
+    --amp bf16 --learning_rate 1e-5 --seed 3408 --no_epochs 25 --dataset salicon --dataset_dir DATA_DIR/ --model_val_path ckpts/mesal_s3408.pt
 ```
 
-The ME-Sal checkpoint holds the student under the key `student` and the Stage 2 teacher under `teacher`. The controlled comparison uses seeds 3408–3410. The single ME-Sal run submitted to the SALICON test server is an earlier checkpoint trained with `--alpha 0.8`. Without distillation: `python main.py --mode nokd --student eeeac2_mlp --batch_size 64 --no_epochs 25 --seed S --model_val_path <ckpt>`.
+The controlled comparison uses seeds 3408, 3409, and 3410.
+
+### Controlled comparison: other methods
+
+Each command takes the common options `--amp bf16 --learning_rate 1e-5 --seed S --no_epochs 25 --dataset salicon --dataset_dir DATA_DIR/ --model_val_path <ckpt>`:
+
+```
+# No distillation
+python main.py --mode nokd --student ta_hgv2b2_mlp --batch_size 64 --batch_size_mul 1 --accum_fix 1 ...
+# KD (teacher: ConvNeXt-T MLP decoder trained on the ground truth, as the no-distillation command with --student ta_cnxt_dv3_mlp and seed 3407)
+python vKD.py --teacher ta_cnxt_dv3_mlp --student ta_hgv2b2_mlp --model_salicon_path <kd_teacher_ckpt> --alpha 0.9 --batch_size 64 ...
+# PKD
+python main.py --mode kd --teacher ta_cnxt_dv3_mlp --student ta_hgv2b2_mlp --batch_size 32 --batch_size_mul 2 --accum_fix 1 ...
+# Single-stage distillation (checkpoint key student1)
+python onestage.py --teacher ta_cnxt_dv3 --student ta_cnxt_dv3_mlp --student1 ta_hgv2b2_mlp --batch_size 16 --batch_size_mul 4 --accum_fix 1 --alpha1 0.9 ...
+```
 
 ### ME-Sal-U
 
-Stage 2 with 123,403 unlabeled MS-COCO images (`unlabeled2017`, no image ID shared with SALICON; `<mscoco_dir>/unlabeled2017`). The teacher of both the labeled and the unlabeled phase is the fixed mean of four Self-PKD Stage 2 teachers (EfficientNet-B4 MLP decoder, key `student` of each Stage 1 checkpoint):
-
-- T0: the Stage 2 teacher of ME-Sal (an earlier Stage 1 checkpoint, sparse-update schedule).
-- T1–T3: the Stage 1 command above with seeds 3407, 3408, and 3409 (sparse-update schedule).
-
-Training (seeds 3414, 3415, 3416), with AdamW, float32 losses, gradient clipping at 1.0, bfloat16 autocast, and unlabeled inputs at 384 × 384:
+Stage 2 with the 123,403 MS-COCO `unlabeled2017` images, disjoint from SALICON. The teacher map is the mean map of three Self-PKD Stage 1 networks (the Stage 1 command with seeds 3407, 3417, and 3427). The unlabeled images are resized to 384 × 384; training uses AdamW, float32 losses, and gradient-norm clipping at 1.0 (8.1 h on one RTX 3090 GPU):
 
 ```
-python vKD-w-semi.py --teacher efb4_mlp --student eeeac2_mlp --alpha 0.9 --batch_size 64 --model_salicon_path T0 --teacher_ckpts T0,T1,T2,T3 --unlabel mscoco-u --unlabel_path <mscoco_dir> --unl_hw 384 384 --fp32_loss 1 --grad_clip 1.0 --amp bf16 --fix_seed 1 --no_epochs 25 --seed S --model_val_path <ckpt>
+python vKD-w-semi.py --teacher ta_cnxt_dv3_mlp --student ta_hgv2b2_mlp --alpha 0.9 --batch_size 64 --model_salicon_path ckpts/stage1_s3407.pt \
+    --teacher_ckpts ckpts/stage1_s3407.pt,ckpts/stage1_s3417.pt,ckpts/stage1_s3427.pt --unlabel mscoco-u --unlabel_path COCO_DIR \
+    --unl_hw 384 384 --fix_seed 1 --fp32_loss 1 --grad_clip 1.0 --amp bf16 --learning_rate 1e-5 --dataset salicon --dataset_dir DATA_DIR/ \
+    --seed 3408 --no_epochs 25 --model_val_path ckpts/mesalu_s3408.pt
 ```
 
-The control drops `--teacher_ckpts` and `--unl_hw` (teacher T0 alone, unlabeled images at 288 × 384). `--fix_seed 1` is required for `--seed` to take effect in `vKD-w-semi.py`; GPU training is not bit-deterministic, so a rerun with the same seed differs slightly. Use `--amp bf16`: with the default float16 autocast, the student output can underflow to zero and the KLD gradient explodes. One ME-Sal-U run takes about 10.4 h on one RTX 3090 GPU.
+`--fix_seed 1` is required for `--seed` to take effect in `vKD-w-semi.py`. GPU training is not bit-deterministic, so a rerun with the same seed differs slightly.
 
 ## Evaluation
 
-Per image on the full SALICON validation split (5,000 images):
+**SALICON validation.** Every metric (CC, KLD, NSS, SIM, AUC-Judd) is computed per image and averaged over all 5,000 validation images; the result is written to `<out_dir>/summary.json` and `<out_dir>/per_image.csv`:
 
 ```
-python eval_full.py --model eeeac2_mlp --ckpt <ckpt> --key student --dataset salicon --out_dir <out>
-python eval_ens.py  --model eeeac2_mlp --ckpt <ckpt> --key student --dataset salicon --out_dir <out>
+python eval_full.py --model ta_hgv2b2_mlp --ckpt ckpts/mesal_s3408.pt --key student --dataset salicon --dataset_dir DATA_DIR/ \
+    --device cuda --limit 0 --out_dir results/mesal_s3408/salicon
 ```
 
-`eval_ens.py` also takes a comma-separated list of checkpoints (mean map) and `--input_hw`; for one checkpoint at 384 × 384 it equals `eval_full.py`. Zero-shot evaluation uses `eval_xdata.py` and `calib_xdata.py`, and saliency-guided cropping `crop_eval.py`.
+**Zero-shot transfer** (no fine-tuning; `DATASET` in `mit1003`, `cat2000`, `osie`, `pascals`, `dutomron`). `eval_xdata.py` gives the raw metrics at the native ground-truth resolution and `calib_xdata.py` the calibrated metrics (two-fold cross-fitted blur, exponent, and center-bias weight):
 
-**Latency and energy** (batch 1, 384 × 384, one process per model). CPU energy is read from the RAPL package counter, which needs read permission on `/sys/class/powercap/intel-rapl:0/energy_uj`.
+```
+python eval_xdata.py --model ta_hgv2b2_mlp --ckpt ckpts/mesal_s3408.pt --key student --dataset DATASET --dataset_dir DATA_DIR/ \
+    --device cuda --limit 0 --cache_dir cache --out_dir results/mesal_s3408/DATASET
+python calib_xdata.py --model ta_hgv2b2_mlp --ckpt ckpts/mesal_s3408.pt --key student --dataset DATASET --dataset_dir DATA_DIR/ \
+    --device cuda --limit 0 --cache_dir cache --out_dir results/calib/mesal_s3408/DATASET
+```
+
+**Saliency-guided cropping.** One window with the image aspect ratio is placed where the predicted saliency mass is largest and scored by the share of human fixations inside it (`--arm center` gives the centered-window baseline):
+
+```
+python crop_eval.py --arm model --model ta_hgv2b2_mlp --ckpt ckpts/mesal_s3408.pt --key student --dataset DATASET --dataset_dir DATA_DIR/ \
+    --check 3 --out_dir results/crop/mesal_s3408/DATASET
+python crop_eval.py --arm center --dataset DATASET --dataset_dir DATA_DIR/ --out_dir results/crop/center/DATASET
+```
+
+**Latency** (batch size 1, 384 × 384, one process per model). Each timed pass includes the fixed Gaussian blur and the upsampling of the map to 480 × 640:
 
 ```
 # GPU: 50 warm-up passes, 5 trials of 500 synchronized passes, GMac with ptflops
-python bench_latency.py --models eeeac2_mlp --size 384 384 --device cuda --idle_s 10 --pause_s 2 --warmup 50 --iters 500 --trials 5 --macs 1 --out_json <out>.json
+python bench_latency.py --models ta_hgv2b2_mlp --size 384 384 --device cuda --idle_s 10 --pause_s 2 \
+    --warmup 50 --iters 500 --trials 5 --macs 1 --out_json latency_cuda.json
 # CPU, 6 threads: 10 warm-up passes, 5 trials of 100 passes
-CUDA_VISIBLE_DEVICES= python bench_latency.py --models eeeac2_mlp --size 384 384 --device cpu --idle_s 10 --pause_s 2 --threads 6 --warmup 10 --iters 100 --trials 5 --slow_ms 1000 --slow_iters 20 --macs 0 --out_json <out>.json
+CUDA_VISIBLE_DEVICES= python bench_latency.py --models ta_hgv2b2_mlp --size 384 384 --device cpu --idle_s 10 --pause_s 2 \
+    --threads 6 --warmup 10 --iters 100 --trials 5 --slow_ms 1000 --slow_iters 20 --macs 0 --out_json latency_cpu.json
 ```
 
-**SALICON test maps.** Maps are written at 480 × 640, scaled by their maximum, and stored with 12-bit levels and a floor of one level:
+**SALICON test maps.** Maps are written at 480 × 640, scaled by their maximum, and stored with 12-bit levels and a floor of one level, because 8-bit rounding sets many low-saliency pixels to zero and inflates KLD:
 
 ```
-python gen_test.py --model eeeac2_mlp --ckpt <ckpt> --key student --bits 16 --out_dir <out16>
-python requant_test.py --src <out16>/maps --bits 12 --out_dir <out12>
+python gen_test.py --model ta_hgv2b2_mlp --ckpt ckpts/mesal_s3408.pt --key student --bits 16 --img_dir DATA_DIR/salicon/stimuli/test --out_dir test/16
+python requant_test.py --src test/16/maps --bits 12 --out_dir test/12
 ```
 
-`<out12>/submission.zip` is uploaded to the SALICON server. The ME-Sal-U submission is the seed with the median validation CC (3415).
-
-The [script](script/) folder holds the original single-run commands of other experiments (single-stage distillation `onestage.py`, PKD and KD baselines, W<sub>ts</sub> sweeps `main-w.py` and `vKD-w.py`).
+`test/12/submission.zip` is uploaded to the SALICON challenge server.
 
 ## Citation
 
@@ -164,11 +197,33 @@ The [script](script/) folder holds the original single-run commands of other exp
   year    = {2026},
   note    = {Under review}
 }
+
+@article{umer2022device,
+  author  = {Umer, Ayaz and Termritthikun, Chakkrit and Qiu, Tie and Leong, Philip H. W. and Lee, Ivan},
+  title   = {On-Device Saliency Prediction Based on Pseudoknowledge Distillation},
+  journal = {IEEE Transactions on Industrial Informatics},
+  volume  = {18},
+  number  = {9},
+  pages   = {6317--6325},
+  year    = {2022},
+  doi     = {10.1109/TII.2022.3153365}
+}
+
+@article{termritthikun2025semipkd,
+  author  = {Termritthikun, Chakkrit and Umer, Ayaz and Suwanwimolkul, Suwichaya and Lee, Ivan},
+  title   = {{Semi-PKD}: Semi-supervised Pseudoknowledge Distillation for Saliency Prediction},
+  journal = {ICT Express},
+  volume  = {11},
+  number  = {2},
+  pages   = {364--370},
+  year    = {2025},
+  doi     = {10.1016/j.icte.2024.11.004}
+}
 ```
 
 ## Acknowledgments
 
-This code builds on [PKD](https://github.com/chakkritte/PKD) ([paper](https://doi.org/10.1109/TII.2022.3153365)), [Semi-PKD](https://doi.org/10.1016/j.icte.2024.11.004), [SalNAS](https://doi.org/10.1016/j.engappai.2024.109030), [EEEA-Net](https://github.com/chakkritte/EEEA-Net), [EML-NET-Saliency](https://github.com/SenJia/EML-NET-Saliency), [SimpleNet](https://github.com/samyak0210/saliency), and [MSI-Net](https://github.com/alexanderkroner/saliency).
+This code builds on [PKD](https://github.com/chakkritte/PKD), [Semi-PKD](https://doi.org/10.1016/j.icte.2024.11.004), [SalNAS](https://doi.org/10.1016/j.engappai.2024.109030), [EEEA-Net](https://github.com/chakkritte/EEEA-Net), [EML-NET-Saliency](https://github.com/SenJia/EML-NET-Saliency), [SimpleNet](https://github.com/samyak0210/saliency), [MSI-Net](https://github.com/alexanderkroner/saliency), and [timm](https://github.com/huggingface/pytorch-image-models).
 
 ## License
 
